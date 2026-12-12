@@ -1,7 +1,11 @@
 /* v4l2_capture.c -- YUYV frames from a V4L2 device, through mmap buffers.
  * See v4l2_capture.h. The whole file is left out where there is no V4L2.
+ *
+ * test/capi builds this file a second time, with CAMERA_V4L2_SIMULATED, against
+ * a simulated driver (test/capi/src/sim_videodev2.h), so that the capture
+ * loop is tested without a camera, on every system.
  */
-#ifdef __linux__
+#if defined(__linux__) || defined(CAMERA_V4L2_SIMULATED)
 
 /* clock_gettime() and O_CLOEXEC, also when the build asks for strict C99. */
 #ifndef _POSIX_C_SOURCE
@@ -19,7 +23,11 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef CAMERA_V4L2_SIMULATED
+#include "sim_videodev2.h"   /* must be the last include: it redirects ioctl() and others */
+#else
 #include <linux/videodev2.h>
+#endif
 
 /* How long a capture waits for a frame. A camera that has just been opened
  * can take a second or two to deliver its first one. */
@@ -49,6 +57,8 @@ static size_t frame_bytes(const camera_v4l2 *cam) {
   return (size_t)cam->stride * (cam->height - 1) + (size_t)cam->width * 2;
 }
 
+/* Give a buffer (back) to the driver. A buffer whose QBUF fails is lost to
+ * the capture, so every caller reports the failure. */
 static int enqueue(camera_v4l2 *cam, uint32_t index) {
   struct v4l2_buffer buf;
   memset(&buf, 0, sizeof(buf));
@@ -68,10 +78,11 @@ static int dequeue(camera_v4l2 *cam, struct v4l2_buffer *buf) {
   return errno == EAGAIN ? 0 : -1;
 }
 
-static int64_t now_ms(void) {
+/* CLOCK_MONOTONIC in microseconds: the clock of the driver's timestamps. */
+static int64_t now_us(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+  return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
 int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t height) {
@@ -123,14 +134,34 @@ int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t
     fail(cam, "the device chose an empty frame");
     goto error;
   }
+  if (fmt.fmt.pix.field != V4L2_FIELD_NONE && fmt.fmt.pix.field != V4L2_FIELD_ANY) {
+    /* Interlaced: a buffer would hold one field, or two woven together. */
+    snprintf(cam->error, sizeof(cam->error),
+             "the device delivers interlaced video (V4L2 field %u), which is not supported",
+             (unsigned)fmt.fmt.pix.field);
+    goto error;
+  }
   cam->width  = fmt.fmt.pix.width;
   cam->height = fmt.fmt.pix.height;
   cam->stride = fmt.fmt.pix.bytesperline;
   if (cam->stride < cam->width * 2) cam->stride = cam->width * 2;
 
+  /* The frame period the driver announces, if it does: a first value for
+   * judging how old a frame is. The frames' own timestamps correct it. */
+  struct v4l2_streamparm parm;
+  memset(&parm, 0, sizeof(parm));
+  parm.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) == 0 &&
+      (parm.parm.capture.capability & V4L2_CAP_TIMEPERFRAME) &&
+      parm.parm.capture.timeperframe.numerator > 0 &&
+      parm.parm.capture.timeperframe.denominator > 0) {
+    cam->period_us = (int64_t)parm.parm.capture.timeperframe.numerator * 1000000 /
+                     parm.parm.capture.timeperframe.denominator;
+  }
+
   struct v4l2_requestbuffers req;
   memset(&req, 0, sizeof(req));
-  req.count  = CAMERA_V4L2_MAX_BUFFERS;
+  req.count  = CAMERA_V4L2_BUFFERS;
   req.type   = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   req.memory = V4L2_MEMORY_MMAP;
   if (xioctl(cam->fd, VIDIOC_REQBUFS, &req) < 0) {
@@ -141,8 +172,14 @@ int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t
     fail(cam, "the driver gave no buffers");
     goto error;
   }
-  /* A driver may give more than was asked for; the extra ones stay unused. */
-  uint32_t count = req.count < CAMERA_V4L2_MAX_BUFFERS ? req.count : CAMERA_V4L2_MAX_BUFFERS;
+  /* A driver may give more than was asked for, when it needs more to start.
+   * All of them are mapped and queued. */
+  if (req.count > CAMERA_V4L2_MAX_BUFFERS) {
+    snprintf(cam->error, sizeof(cam->error), "the driver wants %u buffers, more than the %d this gem maps",
+             (unsigned)req.count, CAMERA_V4L2_MAX_BUFFERS);
+    goto error;
+  }
+  uint32_t count = req.count;
 
   for (uint32_t i = 0; i < count; i++) {
     struct v4l2_buffer buf;
@@ -187,72 +224,133 @@ error:
   return -1;
 }
 
+/* Learn the frame period from two frames' timestamps and sequence numbers.
+ * The sequence number counts the frames the driver dropped as well, so the
+ * period stays right when buffers ran out. A driver that does not count them
+ * would give a period that is too long; it is let grow only to twice the
+ * last value at a time. */
+static void note_frame(camera_v4l2 *cam, int64_t ts_us, uint32_t sequence) {
+  if (cam->have_last && sequence > cam->last_sequence && ts_us > cam->last_ts_us) {
+    int64_t period = (ts_us - cam->last_ts_us) / (int64_t)(sequence - cam->last_sequence);
+    if (cam->period_us > 0 && period > 2 * cam->period_us) period = 2 * cam->period_us;
+    if (period > 0) cam->period_us = period;
+  }
+  cam->have_last     = 1;
+  cam->last_ts_us    = ts_us;
+  cam->last_sequence = sequence;
+}
+
+/* Whether the newest frame in hand is too old to return.
+ *
+ * With timestamps on CLOCK_MONOTONIC and a known frame period, a frame is
+ * fresh while it is at most CAMERA_V4L2_FRESH_PERIODS periods old. Three
+ * covers the frame that is the newest there can be (its age is the transfer
+ * time plus up to one period, so up to two periods) and the same frame when
+ * the one after it was bad.
+ *
+ * Without them, only the count is left: when every buffer was full, the
+ * driver had nowhere to put new frames for an unknown time. */
+static int is_stale(const camera_v4l2 *cam, int timed, int64_t ts_us, uint32_t taken) {
+  if (timed && cam->period_us > 0) {
+    return now_us() - ts_us > CAMERA_V4L2_FRESH_PERIODS * cam->period_us;
+  }
+  return cam->n_buffers > 1 && taken >= cam->n_buffers;
+}
+
 int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
   if (cam->fd < 0) return fail(cam, "the device is closed");
-  camera_v4l2_release(cam);
+  if (camera_v4l2_release(cam) < 0) return -1;
 
-  const int64_t deadline = now_ms() + CAPTURE_TIMEOUT_MS;
-  int      newest  = -1;   /* the newest good frame taken so far */
-  uint32_t taken   = 0;    /* buffers taken since the last wait */
-  uint32_t dropped = 0;    /* frames the driver marked bad, or cut short */
+  const int64_t deadline = now_us() + (int64_t)CAPTURE_TIMEOUT_MS * 1000;
+  int      newest       = -1;   /* the newest good frame taken so far */
+  int      newest_timed = 0;    /* its timestamp is on CLOCK_MONOTONIC */
+  int64_t  newest_ts    = 0;
+  uint32_t taken        = 0;    /* buffers taken since the last wait */
+  uint32_t dropped      = 0;    /* frames the driver marked bad, or cut short */
 
   for (;;) {
+    /* On every pass, not only before a wait: a driver that hands each buffer
+     * straight back as bad (a camera that was unplugged) never says EAGAIN. */
+    int64_t left = deadline - now_us();
+    if (left <= 0) {
+      snprintf(cam->error, sizeof(cam->error),
+               "no frame within %d ms (%u incomplete frames were dropped)",
+               CAPTURE_TIMEOUT_MS, (unsigned)dropped);
+      goto error;
+    }
+
     struct v4l2_buffer buf;
     int r = dequeue(cam, &buf);
     if (r < 0) {
       fail_errno(cam, "VIDIOC_DQBUF");
-      if (newest >= 0) enqueue(cam, (uint32_t)newest);
-      return -1;
+      goto error;
     }
     if (r == 1) {
-      /* A newer frame replaces the one in hand. */
       taken++;
-      if (newest >= 0) enqueue(cam, (uint32_t)newest);
-      newest = -1;
       if (buf.index >= cam->n_buffers) {
-        return fail(cam, "the driver returned a buffer that was never queued");
+        fail(cam, "the driver returned a buffer that was never queued");
+        goto error;
       }
       if ((buf.flags & V4L2_BUF_FLAG_ERROR) || buf.bytesused < frame_bytes(cam)) {
+        /* A bad frame goes back. The good one in hand, if any, is kept. */
         dropped++;
-        enqueue(cam, buf.index);
-      } else {
-        newest = (int)buf.index;
+        if (enqueue(cam, buf.index) < 0) {
+          fail_errno(cam, "VIDIOC_QBUF");
+          goto error;
+        }
+        continue;
       }
+      /* A newer good frame replaces the one in hand. */
+      if (newest >= 0 && enqueue(cam, (uint32_t)newest) < 0) {
+        newest = (int)buf.index;   /* so that the error path gives this one back */
+        fail_errno(cam, "VIDIOC_QBUF");
+        goto error;
+      }
+      newest       = (int)buf.index;
+      newest_ts    = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
+      newest_timed = (buf.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+      if (newest_timed) note_frame(cam, newest_ts, buf.sequence);
       continue;   /* is there a newer one still? */
     }
 
-    /* Nothing more is waiting. The frame in hand is the newest, unless every
-     * buffer was full: then the driver had nowhere to put new frames for a
-     * while, and even the newest of them is old. In that case give it back
-     * and wait for the next one. */
-    if (newest >= 0 && (taken < cam->n_buffers || cam->n_buffers == 1)) break;
+    /* Nothing more is waiting. */
     if (newest >= 0) {
-      enqueue(cam, (uint32_t)newest);
+      if (!is_stale(cam, newest_timed, newest_ts, taken)) break;
+      /* The program was away for longer than the buffers last, and newer
+       * frames were dropped meanwhile: give this one back and wait. */
+      int index = newest;
       newest = -1;
+      if (enqueue(cam, (uint32_t)index) < 0) {
+        fail_errno(cam, "VIDIOC_QBUF");
+        goto error;
+      }
     }
     taken = 0;
 
-    int64_t left = deadline - now_ms();
     struct pollfd pfd = { .fd = cam->fd, .events = POLLIN };
-    int n = left > 0 ? poll(&pfd, 1, (int)left) : 0;
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0) return fail_errno(cam, "poll");
-    if (n == 0) {
-      snprintf(cam->error, sizeof(cam->error),
-               "no frame within %d ms (%u incomplete frames were dropped)",
-               CAPTURE_TIMEOUT_MS, (unsigned)dropped);
-      return -1;
+    int n = poll(&pfd, 1, (int)((left + 999) / 1000));
+    if (n < 0 && errno != EINTR) {
+      fail_errno(cam, "poll");
+      goto error;
     }
   }
 
   cam->held = newest;
   *data = cam->buffers[newest];
   return 0;
+
+error:
+  /* Keep the message of the first failure. */
+  if (newest >= 0) enqueue(cam, (uint32_t)newest);
+  return -1;
 }
 
-void camera_v4l2_release(camera_v4l2 *cam) {
-  if (cam->fd >= 0 && cam->held >= 0) enqueue(cam, (uint32_t)cam->held);
+int camera_v4l2_release(camera_v4l2 *cam) {
+  int held = cam->held;
   cam->held = -1;
+  if (cam->fd < 0 || held < 0) return 0;
+  if (enqueue(cam, (uint32_t)held) < 0) return fail_errno(cam, "VIDIOC_QBUF");
+  return 0;
 }
 
 void camera_v4l2_close(camera_v4l2 *cam) {

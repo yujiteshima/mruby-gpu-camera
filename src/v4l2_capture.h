@@ -6,7 +6,7 @@
  * Moved from mruby-gpu (src/v4l2_capture.c). What changed: the dequeued
  * buffer is remembered per camera and not in a global, a failure is described
  * in `error` and not printed, the device must really give YUYV, rows may be
- * padded (`stride`), and a capture returns the newest frame.
+ * padded (`stride`), and a capture returns the newest frame, if it is fresh.
  */
 #ifndef MRUBY_GPU_CAMERA_V4L2_CAPTURE_H
 #define MRUBY_GPU_CAMERA_V4L2_CAPTURE_H
@@ -14,7 +14,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CAMERA_V4L2_MAX_BUFFERS 4
+#define CAMERA_V4L2_BUFFERS       4   /* how many are asked for */
+#define CAMERA_V4L2_MAX_BUFFERS   8   /* how many are mapped, if the driver wants more */
+#define CAMERA_V4L2_FRESH_PERIODS 3   /* a frame older than this many frame periods is stale */
 
 typedef struct camera_v4l2 {
   int      fd;                                /* -1 when closed */
@@ -25,6 +27,10 @@ typedef struct camera_v4l2 {
   uint32_t height;
   uint32_t stride;                            /* bytes from one row to the next */
   int      held;                              /* the buffer handed out by capture, or -1 */
+  int64_t  period_us;                         /* the frame period, or 0 while unknown */
+  int      have_last;                         /* the two below are set */
+  int64_t  last_ts_us;                        /* the timestamp of the last good frame seen */
+  uint32_t last_sequence;                     /* and its sequence number */
   char     error[200];                        /* why the last call failed */
 } camera_v4l2;
 
@@ -33,15 +39,23 @@ typedef struct camera_v4l2 {
  * cam->height. Returns 0, or -1 with cam->error set and everything closed. */
 int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t height);
 
-/* Wait for a frame and point `*data` at it: at least
+/* Point `*data` at the newest frame: at least
  * stride * (height - 1) + 2 * width bytes, valid until camera_v4l2_release().
- * When several frames are waiting, the newest one is returned and the others
- * are dropped. Returns 0, or -1 with cam->error set. */
+ *
+ * The frames that wait are taken, and all but the newest good one go back to
+ * the driver. That one is returned if it is fresh: at most
+ * CAMERA_V4L2_FRESH_PERIODS frame periods old, by its timestamp. Otherwise,
+ * and when no frame waits, the call waits for the next good frame. A frame
+ * that the driver marked as bad, or that is too short, is skipped.
+ *
+ * Returns 0, or -1 with cam->error set and no frame held: when no good frame
+ * arrives in 5 seconds, or when a call to the driver fails. */
 int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data);
 
-/* Give the frame of the last capture back to the driver. Does nothing when
- * no frame is held. */
-void camera_v4l2_release(camera_v4l2 *cam);
+/* Give the frame of the last capture back to the driver. Does nothing, and
+ * returns 0, when no frame is held. Returns -1 with cam->error set when the
+ * driver refuses the buffer. */
+int camera_v4l2_release(camera_v4l2 *cam);
 
 /* Stop streaming, unmap the buffers and close the device. Safe to call
  * twice. */

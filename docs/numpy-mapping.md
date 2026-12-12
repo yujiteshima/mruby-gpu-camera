@@ -11,7 +11,7 @@ NumPy and CuPy have no camera API. In Python a frame usually comes from OpenCV's
 | `cap.isOpened()` | `!cam.closed?` | `open` raises `GPU::Camera::Error` when it fails; OpenCV returns a capture that is not opened. |
 | `ok, frame = cap.read()`<br>`gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)`<br>`g = cupy.asarray(gray)` | `g = cam.read_gray` | One call. The result is a `GPU::UInt8` of shape `[height, width]`, like the `uint8` array of shape `(height, width)` in Python, and it is already on the GPU. |
 | `ok` is `False` | `read_gray` returns `nil`, or raises | `nil` at the end of a file. A device that delivers no frame raises `GPU::Camera::Error`. |
-| `cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)` | nothing | `read_gray` always returns the newest frame and drops the ones that queued up before it. |
+| `cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)` | nothing | `read_gray` always returns the newest frame and drops the ones that queued up before it. If the newest is more than three frame periods old, it waits for the next one. |
 | `cap = cv2.VideoCapture("video.mp4")` | `cam = GPU::Camera.open_file("frames.yuyv", 640, 480)` | This gem reads raw YUYV only, with the size given by the caller. It decodes no video format. |
 | `cap.set(cv2.CAP_PROP_POS_FRAMES, 0)` | `cam.rewind` | Files only. |
 | `cap.release()` | `cam.close` | |

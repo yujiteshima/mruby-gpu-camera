@@ -4,9 +4,11 @@
 #
 # The program pauses between reads, as it would while it works on a frame.
 # After a short pause a frame is already waiting, and read_gray returns at
-# once. After a pause longer than four frame periods, all of the driver's
-# buffers are full of old frames; read_gray then drops them and waits for the
-# next frame, so it takes up to one frame period (33 ms at 30 frames/s).
+# once. After a long pause the newest frame is more than three frame periods
+# old; read_gray then gives the old frames back and waits for a new one. A
+# UVC camera starts filling a buffer only at the start of a frame, so that
+# takes the rest of the current frame period plus the time a frame takes to
+# arrive: about 25 to 60 ms at 30 frames/s.
 
 device = ARGV[0] || "/dev/video0"
 width  = (ARGV[1] || 640).to_i

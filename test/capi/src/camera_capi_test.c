@@ -1,6 +1,6 @@
 /* camera_capi_test.c -- what test/camera_test.rb needs from C: a frame's
- * bytes, dtype and shape, read through gpu_runtime.h, and a benchmark of the
- * two ways to get luma into a buffer.
+ * bytes, dtype and shape, read through gpu_runtime.h, a benchmark of the
+ * two ways to get luma into a buffer, and a simulated camera (sim_driver.c).
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L   /* clock_gettime() under strict C99 */
@@ -123,6 +123,8 @@ static mrb_value t_bench(mrb_state *mrb, mrb_value self) {
   return result;
 }
 
+void sim_driver_init(mrb_state *mrb, struct RClass *t);   /* sim_driver.c */
+
 void mrb_mruby_gpu_camera_capi_test_gem_init(mrb_state *mrb) {
   gpu_rt_require(mrb, 0, 1);
 
@@ -131,6 +133,10 @@ void mrb_mruby_gpu_camera_capi_test_gem_init(mrb_state *mrb) {
   mrb_define_module_function(mrb, t, "dtype", t_dtype, MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, t, "shape", t_shape, MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, t, "bench", t_bench, MRB_ARGS_REQ(3));
+
+  /* The simulated camera: sim_reset, sim_set, sim_pause, sim_unplug,
+   * sim_state, and the class GPUCameraTest::SimCamera. */
+  sim_driver_init(mrb, t);
 }
 
 void mrb_mruby_gpu_camera_capi_test_gem_final(mrb_state *mrb) {

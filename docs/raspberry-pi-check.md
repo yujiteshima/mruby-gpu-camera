@@ -1,8 +1,8 @@
 # The check with a camera, on a Raspberry Pi 5
 
-CI and the tests use recorded frames, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. It has not been run yet.
+CI and the tests use recorded frames and a simulated driver, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. Steps 2, 3 and 7 have been run on a Pi 5 without a camera; the steps that need one have not.
 
-The V4L2 code has been compiled with gcc 13 on arm64 Linux, and its error paths run in the tests (a device that does not exist, a device that is not a camera). Streaming from a real device has not run anywhere yet: steps 4 to 6 are its first run.
+The capture code runs in the tests against a simulated V4L2 driver (`test/capi/src/sim_driver.c`), which models the kernel's buffer queue and a UVC camera's timing. Streaming from a real device has not run anywhere yet: steps 4 to 6 are its first run.
 
 ## 1. The camera
 
@@ -47,7 +47,7 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-68 tests, 68 passed, 0 failed
+116 tests, 116 passed, 0 failed
 ALL TESTS PASSED
 ```
 
@@ -91,12 +91,12 @@ Expect, at 30 frames/s and with other numbers:
 ```
 after a pause of 0.0 s: read_gray took 30.1 ms
 after a pause of 0.05 s: read_gray took 0.4 ms
-after a pause of 0.5 s: read_gray took 21.7 ms
+after a pause of 0.5 s: read_gray took 41.7 ms
 after a pause of 0.05 s: read_gray took 0.4 ms
-after a pause of 0.5 s: read_gray took 12.3 ms
+after a pause of 0.5 s: read_gray took 52.3 ms
 ```
 
-After 0.05 s a frame is waiting, so the read returns in a millisecond or less. After 0.5 s every buffer holds an old frame, and `read_gray` waits for a new one: anything from a few milliseconds up to one frame period. If the reads after both 0.5 s pauses took under a millisecond, an old frame was returned.
+After 0.05 s a frame is waiting, so the read returns in a millisecond or less. After 0.5 s every buffer holds a frame that is more than three frame periods old, and `read_gray` gives them back and waits for a new one. A UVC camera starts filling a buffer only at the start of a frame, so the wait is the rest of the current frame period plus the time one frame takes to arrive: about 25 to 60 ms at 30 frames/s, and twice that at 15 frames/s. A wait of 50 ms is as expected. If the reads after both 0.5 s pauses took under a millisecond, an old frame was returned.
 
 ## 6. A recording from the same camera
 
