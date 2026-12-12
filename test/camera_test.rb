@@ -1,0 +1,559 @@
+# mruby-gpu-camera -- tests that need no camera: frames come from files of
+# raw YUYV.
+# Run: mruby test/camera_test.rb
+#
+# Most tests read a frame as a program does, through mruby-gpu-narray. Two
+# groups need the small gem in test/capi:
+#
+# - tests that read a frame's bytes, dtype and shape below mruby-gpu-narray,
+#   through the C API of mruby-gpu-runtime: they show that the buffer itself
+#   is right, whatever mruby-gpu-narray makes of it
+# - tests of reading from a device. GPUCameraTest::SimCamera is GPU::Camera's
+#   own code over a simulated V4L2 driver with a simulated clock
+#   (test/capi/src/sim_driver.c), so they run without a camera and on every
+#   system.
+#
+# Both are skipped, with a line saying so, in a build that leaves that gem
+# out. List both gems to run everything:
+#
+#   conf.gem '/path/to/mruby-gpu-camera'
+#   conf.gem '/path/to/mruby-gpu-camera/test/capi'
+
+$pass = 0
+$fail = 0
+
+def ok(label)
+  $pass += 1
+  puts "PASS #{label}"
+end
+
+def ng(label, detail)
+  $fail += 1
+  puts "FAIL #{label}: #{detail}"
+end
+
+def assert_true(label, cond, detail = "false")
+  cond ? ok(label) : ng(label, detail)
+end
+
+def assert_equal(label, expected, actual)
+  expected == actual ? ok(label) : ng(label, "expected #{expected.inspect}, got #{actual.inspect}")
+end
+
+# Passes when the block raises `klass` and the message has every one of `parts`.
+def assert_raise(label, klass, *parts)
+  begin
+    yield
+  rescue => e
+    return ng(label, "expected #{klass}, got #{e.class}: #{e.message}") unless e.is_a?(klass)
+    missing = parts.reject { |part| e.message.include?(part) }
+    return ng(label, "the message lacks #{missing.inspect}: #{e.message}") unless missing.empty?
+    return ok(label)
+  end
+  ng(label, "expected #{klass}, but nothing was raised")
+end
+
+# Compare two binary Strings, and say where they first differ.
+def assert_bytes(label, expected, actual)
+  return ok(label) if expected == actual
+  return ng(label, "#{actual.size} bytes, expected #{expected.size}") if expected.size != actual.size
+  i = 0
+  i += 1 while expected.getbyte(i) == actual.getbyte(i)
+  ng(label, "byte #{i}: expected #{expected.getbyte(i)}, got #{actual.getbyte(i)}")
+end
+
+# ---- synthetic frames ----
+# The same as in test/fixtures/make_frames.rb: frame `f` of width x height as
+# a binary String, Y0 U Y1 V for each pair of pixels. It is packed row by row,
+# because an mruby Array holds at most 131072 elements.
+def yuyv_frame(width, height, f)
+  frame = ""
+  height.times do |y|
+    row = []
+    (width / 2).times do |pair|
+      x = pair * 2
+      row << ((x * 3 + y * 7 + f * 31) & 255)         # Y0
+      row << ((200 - pair - f) & 255)                  # U
+      row << (((x + 1) * 3 + y * 7 + f * 31) & 255)    # Y1
+      row << ((y * 5 + 17 + f) & 255)                  # V
+    end
+    frame << row.pack("C*")
+  end
+  frame
+end
+
+# The luma of that frame, as an Array of rows: what read_gray must return.
+def luma_rows(width, height, f)
+  rows = []
+  height.times do |y|
+    row = []
+    width.times { |x| row << ((x * 3 + y * 7 + f * 31) & 255) }
+    rows << row
+  end
+  rows
+end
+
+# The same as the bytes of the array: row after row.
+def luma_frame(width, height, f)
+  frame = ""
+  luma_rows(width, height, f).each { |row| frame << row.pack("C*") }
+  frame
+end
+
+DIR = File.dirname(__FILE__)
+FIXTURE = File.join(DIR, "fixtures", "frames_64x48.yuyv")
+$generated = []
+
+# Write a file next to this script and return its path. The files are deleted
+# at the end.
+def write_file(name, content)
+  path = File.join(DIR, name)
+  File.open(path, "wb") { |file| file.write(content) }
+  $generated << path
+  path
+end
+
+def write_frames(name, width, height, count)
+  content = ""
+  count.times { |f| content << yuyv_frame(width, height, f) }
+  write_file(name, content)
+end
+
+puts "device: #{GPU.info[:device]} (#{GPU.info[:backend]})"
+puts "V4L2: #{GPU::Camera.v4l2? ? 'built in' : 'not on this system; devices cannot be opened'}"
+puts
+
+T = Object.const_defined?(:GPUCameraTest) ? GPUCameraTest : nil
+
+# ---- the class ----
+assert_true("GPU::Camera::Error is a StandardError", GPU::Camera::Error.ancestors.include?(StandardError))
+assert_raise("GPU::Camera.new is not how a camera is made", NoMethodError) { GPU::Camera.new }
+
+# ---- opening a file ----
+cam = GPU::Camera.open_file(FIXTURE, 64, 48)
+assert_true("open_file returns a GPU::Camera", cam.is_a?(GPU::Camera))
+assert_equal("width is the caller's", 64, cam.width)
+assert_equal("height is the caller's", 48, cam.height)
+assert_true("an open camera is not closed", !cam.closed?)
+
+# ---- reading frames ----
+frame0 = cam.read_gray
+frame1 = cam.read_gray
+assert_true("read_gray returns a GPU::UInt8", frame0.class == GPU::UInt8, frame0.class.to_s)
+assert_true("which is a GPU::NArray", frame0.is_a?(GPU::NArray))
+assert_true("each frame is a new array", !frame0.equal?(frame1))
+assert_true("read_gray returns nil after the last frame", cam.read_gray.nil?)
+assert_true("and again", cam.read_gray.nil?)
+assert_true("rewind returns the camera", cam.rewind.equal?(cam))
+again = cam.read_gray
+assert_true("and the first frame can be read again", again.class == GPU::UInt8)
+
+# 640x480 is what Example 1 reads. It is 614400 bytes a frame, so it is made
+# here and not committed.
+VGA = write_frames("tmp_640x480.yuyv", 640, 480, 2)
+
+if T
+  assert_equal("a frame's dtype is uint8", "uint8", T.dtype(frame0))
+  assert_equal("a frame's shape is [height, width]", [48, 64], T.shape(frame0))
+  assert_bytes("the recorded file is what make_frames.rb writes",
+               yuyv_frame(64, 48, 0) + yuyv_frame(64, 48, 1),
+               File.open(FIXTURE, "rb") { |file| file.read })
+  assert_bytes("frame 0 is the Y bytes, in order", luma_frame(64, 48, 0), T.bytes(frame0))
+  assert_bytes("frame 1 is the Y bytes, in order", luma_frame(64, 48, 1), T.bytes(frame1))
+  assert_bytes("frame 0 is unchanged after frame 1 was read", luma_frame(64, 48, 0), T.bytes(frame0))
+  assert_bytes("the frame after rewind is frame 0", luma_frame(64, 48, 0), T.bytes(again))
+
+  vga = GPU::Camera.open_file(VGA, 640, 480)
+  2.times do |f|
+    frame = vga.read_gray
+    assert_equal("640x480, frame #{f}: shape", [480, 640], T.shape(frame))
+    assert_bytes("640x480, frame #{f}: the Y bytes, in order", luma_frame(640, 480, f), T.bytes(frame))
+  end
+  assert_true("640x480: nil after the two frames", vga.read_gray.nil?)
+  vga.close
+
+  # Widths that are not a multiple of 16 (the NEON loop takes 16 pixels at a
+  # time), the smallest frame, and a frame that is taller than wide.
+  [[50, 3], [2, 1], [18, 5], [16, 40]].each do |width, height|
+    name = "#{width}x#{height}"
+    small = GPU::Camera.open_file(write_frames("tmp_#{name}.yuyv", width, height, 1), width, height)
+    frame = small.read_gray
+    assert_equal("#{name}: shape", [height, width], T.shape(frame))
+    assert_bytes("#{name}: the Y bytes, in order", luma_frame(width, height, 0), T.bytes(frame))
+    small.close
+  end
+else
+  puts
+  puts "SKIP the tests of a frame's bytes, dtype and shape, and of reading from a simulated device: this mruby was built without test/capi (see the top of this file)"
+end
+
+# ---- frames as arrays ----
+# What a program does with a frame, through mruby-gpu-narray.
+rows = luma_rows(64, 48, 0)
+assert_equal("frame.shape is [height, width]", [48, 64], frame0.shape)
+assert_equal("frame.ndim", 2, frame0.ndim)
+assert_equal("frame.size", 64 * 48, frame0.size)
+assert_equal("frame.to_a is the Y bytes, row by row", rows, frame0.to_a)
+assert_equal("frame[y, x] is one pixel", rows[5][7], frame0[5, 7])
+assert_equal("frame[y, true] is one row", rows[47], frame0[47, true].to_a)
+total = 0
+rows.each { |row| row.each { |v| total += v } }
+assert_equal("frame.sum", total, frame0.sum)
+
+crop = frame0[8...40, 16...48]
+assert_equal("a crop keeps the class and has its own shape", [GPU::UInt8, [32, 32]], [crop.class, crop.shape])
+assert_equal("a crop is those pixels", rows[8...40].map { |row| row[16...48] }, crop.to_a)
+as_float = GPU::SFloat.cast(crop)
+assert_equal("a crop cast to SFloat is two-dimensional", [GPU::SFloat, [32, 32], rows[8][16].to_f, rows[39][47].to_f],
+             [as_float.class, as_float.shape, as_float[0, 0], as_float[31, 31]])
+assert_equal("cast_to does the same", as_float.to_a, crop.cast_to(GPU::SFloat).to_a)
+scaled = as_float / 255
+assert_true("the SFloat can be scaled to 0..1", (scaled[0, 0] - rows[8][16] / 255.0).abs < 1e-6, scaled[0, 0].to_s)
+flat = frame0.reshape(64 * 48)
+assert_equal("reshape to one dimension keeps the order", [GPU::UInt8, [64 * 48], rows.flatten],
+             [flat.class, flat.shape, flat.to_a])
+assert_equal("frame 0 is unchanged by all of this", rows, frame0.to_a)
+
+# The first steps of Example 1: a 640x480 frame, cropped to 256x256.
+vga = GPU::Camera.open_file(VGA, 640, 480)
+vga.read_gray
+frame = vga.read_gray
+vga.close
+rows = luma_rows(640, 480, 1)
+assert_equal("640x480: frame.shape", [480, 640], frame.shape)
+center = frame[112...368, 192...448]
+assert_equal("640x480: the 256x256 centre", [[256, 256], rows[112...368].map { |row| row[192...448] }],
+             [center.shape, center.to_a])
+
+# ---- closing ----
+assert_true("close returns nil", cam.close.nil?)
+assert_true("a closed camera says so", cam.closed?)
+assert_true("close can be called twice", cam.close.nil?)
+assert_equal("width is still known after close", 64, cam.width)
+assert_raise("read_gray on a closed camera raises", GPU::Camera::Error, "closed") { cam.read_gray }
+assert_raise("rewind on a closed camera raises", GPU::Camera::Error, "closed") { cam.rewind }
+
+# ---- files that cannot be frames ----
+short = write_file("tmp_short.yuyv", "\x10\x80" * 50)
+assert_raise("a file shorter than one frame", GPU::Camera::Error,
+             "tmp_short.yuyv", "100 bytes", "64x48", "6144 bytes each") do
+  GPU::Camera.open_file(short, 64, 48)
+end
+partial = write_file("tmp_partial.yuyv", "\x10\x80" * (64 * 48 + 500))
+assert_raise("a file that ends inside its second frame", GPU::Camera::Error, "7144 bytes", "64x48") do
+  GPU::Camera.open_file(partial, 64, 48)
+end
+assert_raise("the recorded file opened with the wrong size", GPU::Camera::Error, "12288 bytes", "640x480") do
+  GPU::Camera.open_file(FIXTURE, 640, 480)
+end
+empty = write_file("tmp_empty.yuyv", "")
+assert_raise("an empty file", GPU::Camera::Error, "0 bytes") { GPU::Camera.open_file(empty, 64, 48) }
+missing = File.join(DIR, "no_such_file.yuyv")
+assert_raise("a file that does not exist", GPU::Camera::Error, "no_such_file.yuyv", "No such file") do
+  GPU::Camera.open_file(missing, 64, 48)
+end
+
+assert_raise("a directory", GPU::Camera::Error, "not a regular file") { GPU::Camera.open_file(DIR, 64, 48) }
+
+# A failed open_file closes the file at once, not when the GC finds the
+# object: more failures than a process may have open files, then a success.
+failures = 0
+1200.times do
+  begin
+    GPU::Camera.open_file(short, 64, 48)
+  rescue GPU::Camera::Error => e
+    failures += 1 if e.message.include?("100 bytes")
+  end
+end
+assert_equal("1200 failed open_file calls all report the file's size", 1200, failures)
+after = GPU::Camera.open_file(FIXTURE, 64, 48)
+assert_true("and a file can still be opened after them", after.read_gray.shape == [48, 64])
+after.close
+
+# ---- a recording with padded rows ----
+# A device whose rows are longer than 2 * width (bytesperline) records them
+# with the padding; open_file takes that stride as a fourth argument.
+padded = ""
+rows = luma_rows(18, 5, 0)
+rows.each do |row|
+  bytes = []
+  row.each { |y| bytes << y << 0x80 }
+  12.times { bytes << 0xEE }
+  padded << bytes.pack("C*")
+end
+padded_path = write_file("tmp_padded_18x5.yuyv", padded + padded)
+cam48 = GPU::Camera.open_file(padded_path, 18, 5, 48)
+assert_equal("a stride of 48 bytes for 18 pixels: the luma, without the padding", rows, cam48.read_gray.to_a)
+assert_true("and the second frame, then nil", cam48.read_gray.shape == [5, 18] && cam48.read_gray.nil?)
+cam48.close
+assert_raise("the same file without the stride", GPU::Camera::Error, "480 bytes") do
+  GPU::Camera.open_file(padded_path, 18, 5)
+end
+assert_raise("a stride shorter than the row", ArgumentError, "stride") { GPU::Camera.open_file(padded_path, 18, 5, 34) }
+
+# ---- a read that raises does not use the frame up ----
+# Here GPU::UInt8 is not an array class for a moment, so read_gray cannot
+# make the frame.
+keep = GPU::Camera.open_file(FIXTURE, 64, 48)
+real_uint8 = GPU::UInt8
+GPU.send(:remove_const, :UInt8)
+assert_raise("read_gray without GPU::UInt8", NameError, "GPU::UInt8") { keep.read_gray }
+GPU.const_set(:UInt8, Class.new)
+assert_raise("read_gray with a GPU::UInt8 that is not an array class", TypeError, "GPU::UInt8") { keep.read_gray }
+GPU.send(:remove_const, :UInt8)
+GPU.const_set(:UInt8, real_uint8)
+assert_equal("the next read still returns frame 0", luma_rows(64, 48, 0), keep.read_gray.to_a)
+keep.close
+
+# ---- sizes that cannot be YUYV ----
+assert_raise("an odd width", ArgumentError, "even width") { GPU::Camera.open_file(FIXTURE, 63, 48) }
+assert_raise("a width of 0", ArgumentError) { GPU::Camera.open_file(FIXTURE, 0, 48) }
+assert_raise("a negative height", ArgumentError) { GPU::Camera.open_file(FIXTURE, 64, -1) }
+assert_raise("a width past the limit", ArgumentError) { GPU::Camera.open_file(FIXTURE, 16386, 48) }
+assert_raise("a size that is not an Integer", TypeError) { GPU::Camera.open_file(FIXTURE, "64", 48) }
+assert_raise("an odd width for a device", ArgumentError, "even width") { GPU::Camera.open("/dev/video0", 641, 480) }
+
+# ---- devices ----
+# No camera is needed for these: the device does not exist, or is not one.
+no_device = "/dev/video-that-does-not-exist"
+if GPU::Camera.v4l2?
+  assert_raise("a device that does not exist", GPU::Camera::Error, no_device, "No such file") do
+    GPU::Camera.open(no_device, 640, 480)
+  end
+  assert_raise("a device that is not a camera", GPU::Camera::Error, "/dev/null", "not a V4L2 device") do
+    GPU::Camera.open("/dev/null", 640, 480)
+  end
+else
+  assert_raise("a device on a system without V4L2", GPU::Camera::Error, no_device, "V4L2", "open_file") do
+    GPU::Camera.open(no_device, 640, 480)
+  end
+end
+
+# ---- reading from a device, against a simulated driver ----
+if T
+  PERIOD = 33_333   # microseconds: the simulated camera gives 30 frames/s
+
+  # A new simulated camera with these settings, opened, and closed again at
+  # the end. One at a time: the driver's state is global.
+  def with_sim(settings = {}, width = 64, height = 48)
+    T.sim_reset
+    settings.each { |name, value| T.sim_set(name.to_s, value) }
+    cam = T::SimCamera.open("simulated", width, height)
+    begin
+      yield cam
+    ensure
+      cam.close
+    end
+  end
+
+  # Read a frame, and say which one it was and what the read cost:
+  # [frame number, microseconds waited, the frame's age at return counted from
+  # its start, the age of the newest complete good frame when the read began
+  # (nil if there was none)].
+  def sim_read(cam)
+    before = T.sim_state
+    frame = cam.read_gray
+    after = T.sim_state
+    started = (after[:now] - after[:t0]) / after[:period]          # the newest frame that has started
+    k = started - ((started - frame[0, 0]) & 255)                  # pixel (0, 0) is the frame number, mod 256
+    newest = before[:last_good_done]
+    newest_age = newest < 0 ? nil : before[:now] - (before[:t0] + newest * before[:period] + before[:transfer])
+    [k, after[:now] - before[:now], after[:now] - (after[:t0] + k * after[:period]), newest_age]
+  end
+
+  # -- the frames themselves --
+  with_sim do |cam|
+    assert_equal("sim: the size is the driver's", [64, 48], [cam.width, cam.height])
+    frame = cam.read_gray
+    expected = []
+    48.times { |y| row = []; 64.times { |x| row << ((y * 3 + x * 5) & 255) }; expected << row }
+    assert_equal("sim: a frame from a device is a GPU::UInt8 of its luma", [GPU::UInt8, [48, 64], expected],
+                 [frame.class, frame.shape, frame.to_a])
+    T.sim_pause(2000)
+    reads = []
+    4.times { reads << sim_read(cam); T.sim_pause(2000) }
+    assert_equal("sim: a reader faster than the camera gets every frame, in order", [1, 2, 3, 4], reads.map { |r| r[0] })
+    assert_true("sim: and waits less than a frame period for each", reads.all? { |r| r[1] < PERIOD }, reads.inspect)
+  end
+  with_sim({ width: 50, height: 5, stride: 164 }) do |cam|
+    expected = []
+    5.times { |y| row = []; 50.times { |x| row << ((y * 3 + x * 5) & 255) }; expected << row }
+    assert_equal("sim: rows padded by the driver (164 bytes for 50 pixels)", expected, cam.read_gray.to_a)
+  end
+  with_sim({ width: 320, height: 240 }, 640, 480) do |cam|
+    assert_equal("sim: a driver that chooses another size", [320, 240, [240, 320]],
+                 [cam.width, cam.height, cam.read_gray.shape])
+  end
+
+  # -- a fresh frame is returned at once, an old one is not returned --
+  # The program works W on each frame. A read must not wait when a good frame
+  # completed less than a frame period ago, and must never return a frame more
+  # than three periods old.
+  def sim_sweep(settings, quarters)
+    needless = []
+    old = []
+    rate = {}
+    quarters.each do |q|
+      work = q * PERIOD / 4
+      with_sim(settings) do |cam|
+        sim_read(cam)
+        6.times { T.sim_pause(work); sim_read(cam) }   # the frame period is learned from the first frames
+        start = T.sim_state[:now]
+        40.times do
+          T.sim_pause(work)
+          k, waited, age, newest_age = sim_read(cam)
+          needless << [q, k, waited] if waited > 1000 && newest_age && newest_age < PERIOD
+          old << [q, k, age] if age > 3 * PERIOD + 1000
+        end
+        rate[q] = 40 * 1_000_000.0 / (T.sim_state[:now] - start)
+      end
+    end
+    [needless, old, rate]
+  end
+
+  needless, old, rate = sim_sweep({}, (4..24).to_a)   # 1 to 6 periods of work, in quarter periods
+  assert_true("sim: no read waits while a fresh frame is in hand (work of 33 to 200 ms a frame)", needless.empty?, needless.inspect)
+  assert_true("sim: no read returns a frame more than three periods old", old.empty?, old.inspect)
+  assert_true("sim: 133 ms of work a frame gives 7.5 frames/s, not 6.0", (rate[16] - 7.5).abs < 0.1, rate[16].to_s)
+  assert_true("sim: 142 ms of work a frame gives 7.0 frames/s, not 5.0", (rate[17] - 7.06).abs < 0.1, rate[17].to_s)
+
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_pause(4 * PERIOD)
+    k, waited, age, newest_age = sim_read(cam)
+    assert_true("sim: after a pause of exactly 4 periods, the frame that just completed is returned at once",
+                waited < 1000 && newest_age < PERIOD && age < 2 * PERIOD, [k, waited, age, newest_age].inspect)
+  end
+
+  waits = []
+  ages = []
+  34.times do |offset|
+    with_sim do |cam|
+      sim_read(cam)
+      T.sim_pause(500_000 + offset * 1000)
+      _, waited, age, = sim_read(cam)
+      waits << waited
+      ages << age
+    end
+  end
+  assert_true("sim: after a pause of 0.5 s the old frames are dropped: the frame returned is 25 ms old",
+              ages.all? { |a| a >= 25_000 && a < 26_000 }, ages.minmax.inspect)
+  assert_true("sim: and the wait for it is 25 to 59 ms (the next frame's start, plus the transfer)",
+              waits.min >= 25_000 && waits.max < 59_000 && waits.max > 50_000, waits.minmax.inspect)
+
+  # The same without what the rule rests on.
+  needless, old, = sim_sweep({ no_parm: 1 }, [4, 10, 16, 17, 22])
+  assert_true("sim: a driver that does not announce its frame period: the period is learned from the frames",
+              needless.empty? && old.empty?, [needless, old].inspect)
+  needless, old, = sim_sweep({ period_us: 66_666, transfer_us: 50_000, parm_period_us: 33_333 }, [8, 16, 32, 34])
+  assert_true("sim: a camera slower than it announces (15 frames/s, in a dark room)",
+              needless.empty? && old.none? { |_, _, age| age > 3 * 66_666 + 1000 }, [needless, old].inspect)
+  with_sim({ no_monotonic: 1 }) do |cam|
+    sim_read(cam)
+    T.sim_pause(500_000)
+    _, waited, age, = sim_read(cam)
+    assert_true("sim: timestamps not on the monotonic clock: after a long pause all buffers were full, so it waits",
+                waited > 20_000 && age < 26_000, [waited, age].inspect)
+    T.sim_pause(2 * PERIOD)
+    _, waited, = sim_read(cam)
+    assert_true("sim: and after a short pause it does not", waited < 1000, waited.to_s)
+  end
+  with_sim({ reqbufs: 2 }) do |cam|
+    sim_read(cam)
+    T.sim_pause(500_000)
+    _, _, age, = sim_read(cam)
+    assert_true("sim: a driver that gives 2 buffers", T.sim_state[:buffers] == 2 && age < 26_000, age.to_s)
+  end
+  with_sim({ reqbufs: 6 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: a driver that wants 6 buffers gets all 6 queued", [6, 6], [T.sim_state[:buffers], T.sim_state[:in_driver]])
+  end
+
+  # -- a read that raises gives the driver's frame back --
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_set("fail_copy", 1)
+    assert_raise("sim: the buffer cannot be mapped", GPU::OutOfMemoryError, "simulated") { cam.read_gray }
+    assert_equal("sim: and the driver has all four buffers again", 4, T.sim_state[:in_driver])
+    T.sim_pause(500_000)
+    _, _, age, = sim_read(cam)
+    assert_true("sim: the read after it, 0.5 s later, returns a new frame, not one of 400 ms ago", age < 26_000, age.to_s)
+  end
+
+  # -- a bad frame after a good one --
+  with_sim({ bad_frame: 3 }) do |cam|
+    sim_read(cam)                          # frame 0
+    T.sim_pause(3 * PERIOD + 15_000)       # frames 1 and 2 are good, frame 3 is flagged as an error
+    k, waited, = sim_read(cam)
+    assert_equal("sim: frames 1 and 2 good, 3 bad: frame 2 is returned at once", [2, true], [k, waited < 1000])
+  end
+  with_sim({ bad_frame: 3, stall_after: 3 }) do |cam|
+    sim_read(cam)
+    T.sim_pause(3 * PERIOD + 15_000)
+    k, waited, = sim_read(cam)
+    assert_equal("sim: the same when the camera then stops", [2, true], [k, waited < 1000])
+  end
+  with_sim({ bad_frame: 1 }) do |cam|
+    sim_read(cam)
+    k, = sim_read(cam)
+    assert_equal("sim: a bad frame alone is skipped, and the next good one returned", 2, k)
+  end
+
+  # -- the deadline --
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_pause(10_000)
+    T.sim_unplug                           # every buffer now comes straight back as an error
+    start = T.sim_state[:now]
+    assert_raise("sim: an unplugged camera: read_gray gives up", GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
+    took = T.sim_state[:now] - start
+    assert_true("sim: after 5 seconds", took >= 5_000_000 && took < 5_100_000, took.to_s)
+  end
+  with_sim({ all_short: 1 }) do |cam|
+    assert_raise("sim: every frame cut short", GPU::Camera::Error, "no frame within 5000 ms", "incomplete frames were dropped") { cam.read_gray }
+  end
+  with_sim({ stall_after: 0 }) do |cam|
+    sim_read(cam)
+    start = T.sim_state[:now]
+    assert_raise("sim: a camera that stops sending frames", GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
+    took = T.sim_state[:now] - start
+    assert_true("sim: after 5 seconds", took >= 5_000_000 && took < 5_100_000, took.to_s)
+  end
+  with_sim({ eintr_polls: 3 }) do |cam|
+    assert_equal("sim: a wait interrupted by signals three times goes on", 0, sim_read(cam)[0])
+  end
+
+  # -- a buffer the driver refuses --
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("qbuf_fail_next", 1)
+    assert_raise("sim: a QBUF that fails is reported, with its errno", GPU::Camera::Error, "VIDIOC_QBUF", "Input/output error") { cam.read_gray }
+    assert_equal("sim: once", 1, T.sim_state[:qbuf_failed])
+    T.sim_pause(2 * PERIOD)
+    _, _, age, = sim_read(cam)
+    assert_true("sim: the reads after it go on with the buffers that are left", age < 3 * PERIOD, age.to_s)
+  end
+
+  # -- devices that cannot be used --
+  T.sim_reset
+  T.sim_set("mjpeg", 1)
+  assert_raise("sim: a device that does not give YUYV", GPU::Camera::Error, "does not offer YUYV", "MJPG") { T::SimCamera.open("simulated", 64, 48) }
+  T.sim_reset
+  T.sim_set("interlaced", 1)
+  assert_raise("sim: an interlaced source", GPU::Camera::Error, "interlaced") { T::SimCamera.open("simulated", 64, 48) }
+  T.sim_reset
+  T.sim_set("reqbufs", 9)
+  assert_raise("sim: a driver that wants more buffers than are mapped", GPU::Camera::Error, "wants 9 buffers") { T::SimCamera.open("simulated", 64, 48) }
+  T.sim_reset
+  T.sim_set("buf_length", 64 * 48)
+  assert_raise("sim: buffers smaller than a frame", GPU::Camera::Error, "smaller than a frame") { T::SimCamera.open("simulated", 64, 48) }
+  T.sim_reset
+end
+
+$generated.each { |path| File.delete(path) }
+
+# ---- summary ----
+puts
+puts "#{$pass + $fail} tests, #{$pass} passed, #{$fail} failed"
+puts($fail > 0 ? "SOME TESTS FAILED" : "ALL TESTS PASSED")

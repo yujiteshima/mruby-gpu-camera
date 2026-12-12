@@ -1,0 +1,18 @@
+# Build artifacts
+*.o
+*.a
+build/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+tags
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Files that test/camera_test.rb writes, and deletes when it ends
+test/tmp_*.yuyv
