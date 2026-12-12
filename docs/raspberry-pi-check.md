@@ -1,6 +1,6 @@
 # The check with a camera, on a Raspberry Pi 5
 
-CI and the tests use recorded frames and a simulated driver, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. Steps 2, 3 and 7 have been run on a Pi 5 without a camera, before the timestamps were added; the steps that need one have not.
+CI and the tests use recorded frames and a simulated driver, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. Steps 2, 3 and 7 have been run on a Pi 5 without a camera (steps 2 and 3 again with the timestamps, on 2026-12-13); the steps that need one have not.
 
 The capture code runs in the tests against a simulated V4L2 driver (`test/capi/src/sim_driver.c`), which models the kernel's buffer queue and a UVC camera's timing. Streaming from a real device has not run anywhere yet: steps 4 to 6 are its first run.
 
