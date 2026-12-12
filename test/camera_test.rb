@@ -2,8 +2,10 @@
 # raw YUYV.
 # Run: mruby test/camera_test.rb
 #
-# A frame's bytes, dtype and shape are read through the C API of
-# mruby-gpu-runtime, by the small gem in test/capi. Those tests are skipped,
+# Most tests read a frame as a program does, through mruby-gpu-narray. Some
+# read its bytes, dtype and shape below that, through the C API of
+# mruby-gpu-runtime, by the small gem in test/capi: they show that the buffer
+# itself is right, whatever mruby-gpu-narray makes of it. Those are skipped,
 # with a line saying so, in a build that leaves that gem out. List both to run
 # everything:
 #
@@ -114,16 +116,6 @@ puts "device: #{GPU.info[:device]} (#{GPU.info[:backend]})"
 puts "V4L2: #{GPU::Camera.v4l2? ? 'built in' : 'not on this system; devices cannot be opened'}"
 puts
 
-# TODO(narray#12, narray#13): GPU::UInt8 comes from mruby-gpu-narray. Until its
-# pull request is merged, stand in for it with an empty subclass, which is all
-# that read_gray needs: it wraps a runtime buffer in the class. The tests that
-# use a frame as an array ("frames as arrays" below) then do not run.
-NARRAY_HAS_UINT8 = GPU.const_defined?(:UInt8)
-unless NARRAY_HAS_UINT8
-  puts "NOTE GPU::UInt8 is not in this mruby-gpu-narray yet; the tests use an empty stand-in"
-  class GPU::UInt8 < GPU::NArray; end
-end
-
 T = Object.const_defined?(:GPUCameraTest) ? GPUCameraTest : nil
 
 # ---- the class ----
@@ -190,38 +182,41 @@ end
 
 # ---- frames as arrays ----
 # What a program does with a frame, through mruby-gpu-narray.
-if NARRAY_HAS_UINT8
-  rows = luma_rows(64, 48, 0)
-  assert_equal("frame.shape is [height, width]", [48, 64], frame0.shape)
-  assert_equal("frame.ndim", 2, frame0.ndim)
-  assert_equal("frame.size", 64 * 48, frame0.size)
-  assert_equal("frame.to_a is the Y bytes, row by row", rows, frame0.to_a)
-  assert_equal("frame[y, x] is one pixel", rows[5][7], frame0[5, 7])
-  assert_equal("frame[y, true] is one row", rows[47], frame0[47, true].to_a)
-  total = 0
-  rows.each { |row| row.each { |v| total += v } }
-  assert_equal("frame.sum", total, frame0.sum)
+rows = luma_rows(64, 48, 0)
+assert_equal("frame.shape is [height, width]", [48, 64], frame0.shape)
+assert_equal("frame.ndim", 2, frame0.ndim)
+assert_equal("frame.size", 64 * 48, frame0.size)
+assert_equal("frame.to_a is the Y bytes, row by row", rows, frame0.to_a)
+assert_equal("frame[y, x] is one pixel", rows[5][7], frame0[5, 7])
+assert_equal("frame[y, true] is one row", rows[47], frame0[47, true].to_a)
+total = 0
+rows.each { |row| row.each { |v| total += v } }
+assert_equal("frame.sum", total, frame0.sum)
 
-  crop = frame0[8...40, 16...48]
-  assert_equal("a crop keeps the class and has its own shape", [GPU::UInt8, [32, 32]], [crop.class, crop.shape])
-  assert_equal("a crop is those pixels", rows[8...40].map { |row| row[16...48] }, crop.to_a)
-  as_float = crop.cast_to(GPU::SFloat)
-  assert_equal("a crop cast to SFloat", [GPU::SFloat, [32, 32], rows[8][16].to_f, rows[39][47].to_f],
-               [as_float.class, as_float.shape, as_float[0, 0], as_float[31, 31]])
+crop = frame0[8...40, 16...48]
+assert_equal("a crop keeps the class and has its own shape", [GPU::UInt8, [32, 32]], [crop.class, crop.shape])
+assert_equal("a crop is those pixels", rows[8...40].map { |row| row[16...48] }, crop.to_a)
+as_float = GPU::SFloat.cast(crop)
+assert_equal("a crop cast to SFloat is two-dimensional", [GPU::SFloat, [32, 32], rows[8][16].to_f, rows[39][47].to_f],
+             [as_float.class, as_float.shape, as_float[0, 0], as_float[31, 31]])
+assert_equal("cast_to does the same", as_float.to_a, crop.cast_to(GPU::SFloat).to_a)
+scaled = as_float / 255
+assert_true("the SFloat can be scaled to 0..1", (scaled[0, 0] - rows[8][16] / 255.0).abs < 1e-6, scaled[0, 0].to_s)
+flat = frame0.reshape(64 * 48)
+assert_equal("reshape to one dimension keeps the order", [GPU::UInt8, [64 * 48], rows.flatten],
+             [flat.class, flat.shape, flat.to_a])
+assert_equal("frame 0 is unchanged by all of this", rows, frame0.to_a)
 
-  # The first steps of Example 1: a 640x480 frame, cropped to 256x256.
-  vga = GPU::Camera.open_file(VGA, 640, 480)
-  vga.read_gray
-  frame = vga.read_gray
-  vga.close
-  rows = luma_rows(640, 480, 1)
-  assert_equal("640x480: frame.shape", [480, 640], frame.shape)
-  center = frame[112...368, 192...448]
-  assert_equal("640x480: the 256x256 centre", [[256, 256], rows[112...368].map { |row| row[192...448] }],
-               [center.shape, center.to_a])
-else
-  puts "NOTE the tests of frames as arrays did not run: they need GPU::UInt8 from mruby-gpu-narray"
-end
+# The first steps of Example 1: a 640x480 frame, cropped to 256x256.
+vga = GPU::Camera.open_file(VGA, 640, 480)
+vga.read_gray
+frame = vga.read_gray
+vga.close
+rows = luma_rows(640, 480, 1)
+assert_equal("640x480: frame.shape", [480, 640], frame.shape)
+center = frame[112...368, 192...448]
+assert_equal("640x480: the 256x256 centre", [[256, 256], rows[112...368].map { |row| row[192...448] }],
+             [center.shape, center.to_a])
 
 # ---- closing ----
 assert_true("close returns nil", cam.close.nil?)

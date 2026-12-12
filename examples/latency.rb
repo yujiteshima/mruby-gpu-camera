@@ -12,12 +12,6 @@ device = ARGV[0] || "/dev/video0"
 width  = (ARGV[1] || 640).to_i
 height = (ARGV[2] || 480).to_i
 
-# TODO(narray#12, narray#13): until mruby-gpu-narray has GPU::UInt8, an empty
-# subclass stands in for it, as in test/camera_test.rb.
-unless GPU.const_defined?(:UInt8)
-  class GPU::UInt8 < GPU::NArray; end
-end
-
 cam = GPU::Camera.open(device, width, height)
 10.times { cam.read_gray }   # let the camera settle
 

@@ -96,7 +96,7 @@ The tests need no camera. They read `test/fixtures/frames_64x48.yuyv`, and write
 mruby test/camera_test.rb     # the last line is ALL TESTS PASSED
 ```
 
-A frame's bytes, dtype and shape are checked through the C API of mruby-gpu-runtime, by the test-only gem in `test/capi`. List it in the build configuration, after this gem, to run every test:
+Most tests read a frame as a program does, through mruby-gpu-narray: its shape, its values, a crop, a cast to `GPU::SFloat`. Some read the buffer's bytes, dtype and shape below that, through the C API of mruby-gpu-runtime, by the test-only gem in `test/capi`. That gem also holds the benchmark of `examples/bench_luma.rb`. List it in the build configuration, after this gem, to run every test:
 
 ```ruby
 conf.gem '/path/to/mruby-gpu-camera'

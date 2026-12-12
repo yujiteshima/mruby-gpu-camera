@@ -47,11 +47,11 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-52 tests, 52 passed, 0 failed
+68 tests, 68 passed, 0 failed
 ALL TESTS PASSED
 ```
 
-The device's version may differ. Until mruby-gpu-narray's integer dtypes are merged, two lines that start with `NOTE` also appear, and the tests that use a frame as an array do not run. Once they are merged, the count is 64.
+The device's version may differ. No line may start with `SKIP`.
 
 ## 4. Frames from the camera
 
@@ -67,14 +67,15 @@ source: /dev/video0, 640x480
 frames read: 60
 first read: 420.0 ms
 later reads: 33.3 ms each, 30.0 frames/s
-frame class: GPU::UInt8
-dtype: uint8, shape: [480, 640]
+frame: GPU::UInt8, shape [480, 640]
 luma: min 3, max 251, mean 97.4
+centre: GPU::SFloat, shape [256, 256], mean 0.402
 saved the last frame as capture.pgm
 ```
 
 - `later reads` is the camera's frame period, because `read_gray` waits for the next frame: about 33 ms for 30 frames/s. Many cameras slow down to 15 frames/s or less in a dark room.
 - `luma` must not be constant: `min` and `max` differ, and the mean changes when the lens is covered.
+- `centre` is the 256×256 square from the middle of the frame, cut on the GPU and cast to floats in 0..1: the first steps of Example 1. Its mean is near the luma's mean divided by 255.
 - Look at `capture.pgm`: it must be the camera's picture in grey, upright, not sheared and not striped. `ffmpeg -i capture.pgm capture.png` or ImageMagick's `convert capture.pgm capture.png` turns it into a PNG.
 
 If the camera does not offer 640×480, the second line ends with `(asked for 640x480)` and shows the size the driver chose; the shape then follows that size.
@@ -106,7 +107,7 @@ ls -l /tmp/frames_640x480.yuyv
 $M examples/capture.rb /tmp/frames_640x480.yuyv 640 480 3
 ```
 
-Expect a file of 1843200 bytes, `frames read: 3`, `shape: [480, 640]`, and a `capture.pgm` that shows the same scene as in step 4.
+Expect a file of 1843200 bytes, `frames read: 3`, `shape [480, 640]`, and a `capture.pgm` that shows the same scene as in step 4.
 
 ## 7. Host luma against a YUYV upload
 
