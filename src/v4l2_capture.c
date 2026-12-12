@@ -240,6 +240,41 @@ static void note_frame(camera_v4l2 *cam, int64_t ts_us, uint32_t sequence) {
   cam->last_sequence = sequence;
 }
 
+/* Whether a buffer's timestamp is a time on CLOCK_MONOTONIC. `now` is the
+ * clock when the buffer was taken, and `waited` says that this capture has
+ * waited for a frame before it took this one.
+ *
+ * The flag alone does not say so. uvcvideo's `clock` parameter can be set to
+ * the date's clock while the driver runs, and the buffers are then stamped
+ * with the date and still flagged as monotonic; a driver can also leave the
+ * timestamp at zero, or stamp with a clock that is behind.
+ *
+ * - A frame cannot have been captured after it was taken, so a timestamp more
+ *   than CAMERA_V4L2_STAMP_AHEAD_US ahead of the clock is not on it: the date
+ *   is decades ahead of any uptime.
+ * - A timestamp that is behind the clock may belong to a frame that waited
+ *   in the driver while the program was away. But a frame that arrived while
+ *   this capture waited for it has not waited: it is as old as its transfer.
+ *   If its timestamp is further behind than CAMERA_V4L2_STAMP_BEHIND_US and
+ *   CAMERA_V4L2_STAMP_BEHIND_PERIODS frame periods, the driver's clock is
+ *   behind. That is remembered in cam->stamps_behind, until such a frame has
+ *   a timestamp that is not, and while it holds, a timestamp that far behind
+ *   is not believed for a frame that did wait either.
+ *
+ * A frame whose timestamp is not usable is judged old by the count of full
+ * buffers (is_stale()). Believed, a timestamp that is always behind would
+ * make every frame old, and no capture would ever return one. */
+static int stamp_is_usable(camera_v4l2 *cam, uint32_t flags, int64_t ts_us, int64_t now, int waited) {
+  if ((flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) != V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC) return 0;
+  if (ts_us <= 0 || ts_us > now + CAMERA_V4L2_STAMP_AHEAD_US) return 0;
+
+  int64_t bound = CAMERA_V4L2_STAMP_BEHIND_PERIODS * cam->period_us;
+  if (bound < CAMERA_V4L2_STAMP_BEHIND_US) bound = CAMERA_V4L2_STAMP_BEHIND_US;
+  int behind = now - ts_us > bound;
+  if (waited) cam->stamps_behind = behind;
+  return !(behind && cam->stamps_behind);
+}
+
 /* Whether the newest frame in hand is too old to return.
  *
  * With timestamps on CLOCK_MONOTONIC and a known frame period, a frame is
@@ -264,9 +299,10 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
   const int64_t deadline = now_us() + (int64_t)CAPTURE_TIMEOUT_MS * 1000;
   int      newest       = -1;   /* the newest good frame taken so far */
   int      newest_timed = 0;    /* its timestamp is on CLOCK_MONOTONIC */
-  int64_t  newest_ts    = 0;
+  int64_t  newest_ts    = 0;    /* its time on that clock: the driver's, or else when it was taken */
   uint32_t taken        = 0;    /* buffers taken since the last wait */
   uint32_t dropped      = 0;    /* frames the driver marked bad, or cut short */
+  int      waited       = 0;    /* this capture has waited for a frame */
 
   for (;;) {
     /* On every pass, not only before a wait: a driver that hands each buffer
@@ -307,9 +343,16 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
         goto error;
       }
       newest       = (int)buf.index;
+      const int64_t taken_at = now_us();
       newest_ts    = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
-      newest_timed = (buf.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
-      if (newest_timed) note_frame(cam, newest_ts, buf.sequence);
+      newest_timed = stamp_is_usable(cam, buf.flags, newest_ts, taken_at, waited);
+      if (newest_timed) {
+        note_frame(cam, newest_ts, buf.sequence);
+      } else {
+        /* A timestamp on another clock cannot be compared with anything
+         * here. What is known is that the frame was complete by now. */
+        newest_ts = taken_at;
+      }
       continue;   /* is there a newer one still? */
     }
 
@@ -325,7 +368,8 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
         goto error;
       }
     }
-    taken = 0;
+    taken  = 0;
+    waited = 1;
 
     struct pollfd pfd = { .fd = cam->fd, .events = POLLIN };
     int n = poll(&pfd, 1, (int)((left + 999) / 1000));
@@ -335,7 +379,9 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
     }
   }
 
-  cam->held = newest;
+  cam->held            = newest;
+  cam->frame_ts_us     = newest_ts;
+  cam->frame_ts_driver = newest_timed;
   *data = cam->buffers[newest];
   return 0;
 

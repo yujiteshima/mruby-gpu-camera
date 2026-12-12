@@ -18,9 +18,10 @@ MRuby::Gem::Specification.new('mruby-gpu-camera-capi-test') do |spec|
   # configuration lists it, and the branch must be named.
   spec.add_dependency 'mruby-gpu-runtime', github: 'yujiteshima/mruby-gpu-runtime', branch: 'main'
 
-  # The camera gem's src: yuyv_luma.h for the benchmark, and v4l2_capture.c
-  # and camera.c, which this gem builds a second time over a simulated driver
-  # (src/sim_capture.c, src/sim_camera.c). Those sources include
+  # The camera gem's src: yuyv_luma.h for the benchmark, and v4l2_capture.c,
+  # camera.c and frame_time.c, which this gem builds a second time over a
+  # simulated driver and its clock (src/sim_capture.c, src/sim_camera.c,
+  # src/sim_frame_time.c). Those sources include
   # sim_videodev2.h, which is in this gem's own src.
   here = File.dirname(File.expand_path(__FILE__))
   spec.cc.include_paths << File.expand_path('../../src', here)

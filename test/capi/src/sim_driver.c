@@ -14,6 +14,8 @@
  *    waits for the next frame's start.
  *  - A buffer's timestamp is its frame's start, on the simulated
  *    CLOCK_MONOTONIC, and its sequence number is k, so dropped frames count.
+ *  - The clock starts at an uptime of ten days and a fraction, so that the
+ *    times have the size they have on a machine that has been up for a while.
  *  - Time moves only when the code under test calls the driver (5 us a call),
  *    waits in poll(), or the test pauses.
  *
@@ -36,6 +38,7 @@
 #define SIM_MAX_BUFFERS 16
 #define SIM_FIFO 4096
 #define SIM_NEVER INT64_MAX
+#define SIM_UPTIME_US INT64_C(864000123457)   /* the clock at sim_reset: ten days and 0.123457 s */
 
 enum { BUF_USER, BUF_QUEUED, BUF_ACTIVE, BUF_DONE };
 
@@ -49,6 +52,10 @@ static struct {
   int64_t  parm_period_us;    /* what G_PARM announces; 0 means the true period */
   int      no_parm;           /* G_PARM fails */
   int      no_monotonic;      /* timestamps are not flagged as CLOCK_MONOTONIC */
+  int      copy_flag;         /* timestamps are flagged as copied from an output buffer */
+  int64_t  ts_offset_us;      /* added to each timestamp, which stays flagged as CLOCK_MONOTONIC:
+                               * uvcvideo with clock=realtime stamps with the date */
+  int      ts_zero;           /* every timestamp is zero, and flagged as CLOCK_MONOTONIC */
   int      seq_skips_dropped; /* the sequence number does not count dropped frames */
   /* faults */
   int64_t  bad_frame;         /* this frame is flagged ERROR; -1 for none */
@@ -85,7 +92,7 @@ static void sim_reset(void) {
   S.bad_frame = -1; S.stall_after = SIM_NEVER;
   S.ioctl_limit = 4000000;   /* five simulated seconds of calls are about a million */
   S.active = -1; S.last_good_done = -1;
-  S.now_us = 1000000;
+  S.now_us = SIM_UPTIME_US;
   sim_fail_next_copy = 0;
 }
 
@@ -253,10 +260,11 @@ int sim_ioctl(int fd, unsigned long request, void *arg) {
     if (!S.streaming) { errno = EINVAL; return -1; }
     if (S.done_head == S.done_tail) { errno = EAGAIN; return -1; }
     int i = S.done[S.done_head++ % SIM_FIFO];
-    int64_t ts = frame_start(S.frame[i]);
+    int64_t ts = S.ts_zero ? 0 : frame_start(S.frame[i]) + S.ts_offset_us;
     b->index     = (uint32_t)i;
     b->bytesused = S.bytesused[i];
-    b->flags     = S.flags[i] | (S.no_monotonic ? 0 : V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC);
+    b->flags     = S.flags[i] | (S.copy_flag ? V4L2_BUF_FLAG_TIMESTAMP_COPY :
+                                 S.no_monotonic ? 0 : V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC);
     b->sequence  = S.sequence[i];
     b->timestamp.tv_sec  = (time_t)(ts / 1000000);
     b->timestamp.tv_usec = (suseconds_t)(ts % 1000000);
@@ -307,6 +315,9 @@ static mrb_value t_sim_set(mrb_state *mrb, mrb_value self) {
   else if (!strcmp(name, "parm_period_us"))    S.parm_period_us = v;
   else if (!strcmp(name, "no_parm"))           S.no_parm = (int)v;
   else if (!strcmp(name, "no_monotonic"))      S.no_monotonic = (int)v;
+  else if (!strcmp(name, "copy_flag"))         S.copy_flag = (int)v;
+  else if (!strcmp(name, "ts_offset_us"))      S.ts_offset_us = v;
+  else if (!strcmp(name, "ts_zero"))           S.ts_zero = (int)v;
   else if (!strcmp(name, "seq_skips_dropped")) S.seq_skips_dropped = (int)v;
   else if (!strcmp(name, "bad_frame"))         S.bad_frame = v;
   else if (!strcmp(name, "all_short"))         S.all_short = (int)v;

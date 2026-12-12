@@ -34,6 +34,7 @@ enum v4l2_field    { V4L2_FIELD_ANY = 0, V4L2_FIELD_NONE = 1, V4L2_FIELD_INTERLA
 #define V4L2_BUF_FLAG_ERROR               0x00000040u
 #define V4L2_BUF_FLAG_TIMESTAMP_MASK      0x0000e000u
 #define V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC 0x00002000u
+#define V4L2_BUF_FLAG_TIMESTAMP_COPY      0x00004000u
 
 struct v4l2_capability {
   uint8_t  driver[16], card[32], bus_info[32];

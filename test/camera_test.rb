@@ -225,6 +225,166 @@ center = frame[112...368, 192...448]
 assert_equal("640x480: the 256x256 centre", [[256, 256], rows[112...368].map { |row| row[192...448] }],
              [center.shape, center.to_a])
 
+# ---- timestamps ----
+# The clock of a device's timestamps: CLOCK_MONOTONIC, in seconds.
+t_first = GPU::Camera.now
+assert_true("GPU::Camera.now is a Float", t_first.is_a?(Float), t_first.class.to_s)
+backwards = 0
+last = t_first
+1000.times do
+  t = GPU::Camera.now
+  backwards += 1 if t < last
+  last = t
+end
+assert_equal("GPU::Camera.now never goes back in 1000 calls", 0, backwards)
+wall = Time.now
+nil while Time.now - wall < 0.05
+elapsed = GPU::Camera.now - last
+assert_true("GPU::Camera.now counts seconds: 0.05 s of wall time is 0.05 s on it", elapsed >= 0.045 && elapsed < 5.0, elapsed.to_s)
+
+# A recording carries no times: without fps, its frames have none.
+untimed = GPU::Camera.open_file(FIXTURE, 64, 48)
+assert_equal("a camera has no timestamp before its first frame", [nil, nil], [untimed.timestamp, untimed.timestamp_source])
+untimed.read_gray
+assert_equal("a recording opened without fps: no timestamp after a frame either", [nil, nil],
+             [untimed.timestamp, untimed.timestamp_source])
+untimed.close
+
+# With fps, frame n is at start + n / fps, and start is 0 unless given.
+timed = GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30)
+assert_equal("a recording with fps: no timestamp before its first frame", [nil, nil], [timed.timestamp, timed.timestamp_source])
+timed_frame0 = timed.read_gray
+assert_equal("fps: 30: frame 0 is at 0.0, and the time is computed from fps", [0.0, :fps], [timed.timestamp, timed.timestamp_source])
+assert_true("the timestamp is a Float", timed.timestamp.is_a?(Float))
+assert_equal("reading the timestamp does not change the frame", luma_rows(64, 48, 0), timed_frame0.to_a)
+timed.read_gray
+assert_equal("fps: 30: frame 1 is at 1 / 30 s", 1 / 30.0, timed.timestamp)
+assert_equal("the timestamp can be read twice", 1 / 30.0, timed.timestamp)
+assert_true("after the last frame read_gray returns nil", timed.read_gray.nil?)
+assert_equal("and the timestamp is still the last frame's", [1 / 30.0, :fps], [timed.timestamp, timed.timestamp_source])
+timed.rewind
+assert_equal("rewind alone does not change it", 1 / 30.0, timed.timestamp)
+timed.read_gray
+assert_equal("the frame after rewind is frame 0 again, at 0.0", 0.0, timed.timestamp)
+timed.close
+assert_equal("the timestamp is still known after close", [0.0, :fps], [timed.timestamp, timed.timestamp_source])
+
+from = GPU::Camera.open_file(FIXTURE, 64, 48, fps: 29.97, start: 1234.5)
+from.read_gray
+assert_equal("start: 1234.5: frame 0 is at 1234.5", 1234.5, from.timestamp)
+from.read_gray
+assert_equal("and frame 1 at 1234.5 + 1 / 29.97", 1234.5 + 1 / 29.97, from.timestamp)
+from.close
+
+# A recording as long as a run of Example 3: a minute at 30 frames/s, of
+# small frames. Each time follows from the frame's number, so the last one is
+# as exact as the first; added up frame by frame, 1 / 30 would drift.
+long_path = write_frames("tmp_16x2_long.yuyv", 16, 2, 1)
+one = File.open(long_path, "rb") { |file| file.read }
+File.open(long_path, "wb") { |file| 1800.times { file.write(one) } }
+long = GPU::Camera.open_file(long_path, 16, 2, fps: 30, start: 5000.25)
+wrong = []
+not_later = 0
+previous = nil
+count = 0
+while long.read_gray
+  t = long.timestamp
+  wrong << [count, t] if t != 5000.25 + count / 30.0
+  not_later += 1 if previous && t <= previous
+  previous = t
+  count += 1
+end
+long.close
+assert_equal("1800 recorded frames were read", 1800, count)
+assert_true("each is at exactly start + n / fps", wrong.empty?, wrong[0, 3].inspect)
+assert_equal("and later than the one before", 0, not_later)
+assert_equal("the last is at start + 1799 / 30 s", 5000.25 + 1799 / 30.0, previous)
+
+# What Example 3 does with them: samples of another sensor, 200 a second on
+# the same clock, and for each frame the sample nearest to it.
+sample_times = []
+200.times { |i| sample_times << 1000.0 + i / 200.0 }
+lidar = GPU::Camera.open_file(long_path, 16, 2, fps: 30, start: 1000.0)
+nearest = []
+7.times do
+  lidar.read_gray
+  best = 0
+  sample_times.each_with_index { |t, i| best = i if (t - lidar.timestamp).abs < (sample_times[best] - lidar.timestamp).abs }
+  nearest << best
+end
+lidar.close
+assert_equal("frames at 30 a second against samples at 200 a second: the nearest sample to each frame",
+             [0, 7, 13, 20, 27, 33, 40], nearest)
+
+# The stride is still the fourth argument, before the keywords.
+stride_path = write_file("tmp_stride_18x1.yuyv", ("\x10\x80" * 18 + "\xEE" * 12) * 2)
+with_stride = GPU::Camera.open_file(stride_path, 18, 1, 48, fps: 15, start: 2.0)
+with_stride.read_gray
+with_stride.read_gray
+assert_equal("a stride and fps together: frame 1 is at 2.0 + 1 / 15", [2.0 + 1 / 15.0, [1, 18]],
+             [with_stride.timestamp, [with_stride.height, with_stride.width]])
+with_stride.close
+explicit = GPU::Camera.open_file(FIXTURE, 64, 48, fps: nil, start: nil)
+explicit.read_gray
+assert_equal("fps: nil is the same as no fps", nil, explicit.timestamp)
+explicit.close
+
+assert_raise("fps: 0", ArgumentError, "open_file", "fps: 0", "0.001 to 1e+06") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 0) }
+assert_raise("a negative fps", ArgumentError, "fps") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: -30) }
+assert_raise("an fps that is not a number", ArgumentError, "fps") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 0.0 / 0.0) }
+assert_raise("an fps past the limit", ArgumentError, "fps", "1e+06") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 2_000_000) }
+# Values with which start + n / fps is no longer a time of each frame's own:
+# 1 / fps overflows, or is lost in a start too large for a double.
+assert_raise("an fps so small that 1 / fps is infinite", ArgumentError, "fps: 1e-308") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 1e-308) }
+assert_raise("an fps under a frame in 1000 seconds", ArgumentError, "fps") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 0.0009) }
+assert_raise("a start so large that the frames after it are at the same time", ArgumentError, "start: 1e+17", "within 1e+09") do
+  GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: 1e17)
+end
+assert_raise("a start at which a double no longer holds microseconds", ArgumentError, "start: 1e+10") do
+  GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: 1e10)
+end
+assert_raise("a start as far before zero", ArgumentError, "start") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: -1e10) }
+assert_raise("a start that is not a number", ArgumentError, "start") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: 0.0 / 0.0) }
+[[0.001, 0.0, 1000.0], [1_000_000, 0.0, 0.000001], [30, 1e9, 1e9 + 1 / 30.0], [30, -1e9, -1e9 + 1 / 30.0]].each do |fps, start, second|
+  edge = GPU::Camera.open_file(FIXTURE, 64, 48, fps: fps, start: start)
+  edge.read_gray
+  first = edge.timestamp
+  edge.read_gray
+  assert_equal("fps: #{fps}, start: #{start}, the limits: frames 0 and 1 are at their own times", [start, second], [first, edge.timestamp])
+  assert_equal("and the step between them is 1 / fps to the microsecond", (1_000_000.0 / fps).round, ((edge.timestamp - first) * 1_000_000).round)
+  edge.close
+end
+# A recording so long that its last frame is past the largest time: 3.4
+# million frames of 2x1 at a frame in 1000 seconds, from the largest start.
+huge_path = write_file("tmp_2x1_huge.yuyv", "")
+chunk = "\x10\x80\x10\x80" * 100_000
+File.open(huge_path, "wb") { |file| 34.times { file.write(chunk) } }
+assert_raise("a recording whose last frame would be past 2**32 seconds", ArgumentError, "tmp_2x1_huge.yuyv", "3400000 frames", "4.29497e+09") do
+  GPU::Camera.open_file(huge_path, 2, 1, fps: 0.001, start: 1e9)
+end
+fits = GPU::Camera.open_file(huge_path, 2, 1, fps: 0.001, start: 0.0)
+fits.read_gray
+assert_equal("the same recording from 0.0 fits", 0.0, fits.timestamp)
+fits.close
+failures = 0
+1200.times do
+  begin
+    GPU::Camera.open_file(huge_path, 2, 1, fps: 0.001, start: 1e9)
+  rescue ArgumentError
+    failures += 1
+  end
+end
+check = GPU::Camera.open_file(FIXTURE, 64, 48)
+assert_true("1200 opens refused for their times leave no file open", failures == 1200 && check.read_gray.shape == [48, 64])
+check.close
+assert_raise("an fps that is a String", TypeError) { GPU::Camera.open_file(FIXTURE, 64, 48, fps: "30") }
+assert_raise("a start that is not finite", ArgumentError, "start", "within") { GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: 1.0 / 0.0) }
+assert_raise("start without fps", ArgumentError, "start", "fps") { GPU::Camera.open_file(FIXTURE, 64, 48, start: 10.0) }
+assert_raise("a keyword that open_file does not have", ArgumentError, "rate") { GPU::Camera.open_file(FIXTURE, 64, 48, rate: 30) }
+assert_raise("a file that does not exist, with fps", GPU::Camera::Error, "No such file") do
+  GPU::Camera.open_file(File.join(DIR, "no_such_file.yuyv"), 64, 48, fps: 30)
+end
+
 # ---- closing ----
 assert_true("close returns nil", cam.close.nil?)
 assert_true("a closed camera says so", cam.closed?)
@@ -294,7 +454,10 @@ assert_raise("a stride shorter than the row", ArgumentError, "stride") { GPU::Ca
 # ---- a read that raises does not use the frame up ----
 # Here GPU::UInt8 is not an array class for a moment, so read_gray cannot
 # make the frame.
-keep = GPU::Camera.open_file(FIXTURE, 64, 48)
+keep = GPU::Camera.open_file(FIXTURE, 64, 48, fps: 30, start: 7.0)
+keep.read_gray
+keep.read_gray
+keep.rewind
 real_uint8 = GPU::UInt8
 GPU.send(:remove_const, :UInt8)
 assert_raise("read_gray without GPU::UInt8", NameError, "GPU::UInt8") { keep.read_gray }
@@ -302,7 +465,9 @@ GPU.const_set(:UInt8, Class.new)
 assert_raise("read_gray with a GPU::UInt8 that is not an array class", TypeError, "GPU::UInt8") { keep.read_gray }
 GPU.send(:remove_const, :UInt8)
 GPU.const_set(:UInt8, real_uint8)
+assert_equal("and the timestamp is still that of the last frame returned", 7.0 + 1 / 30.0, keep.timestamp)
 assert_equal("the next read still returns frame 0", luma_rows(64, 48, 0), keep.read_gray.to_a)
+assert_equal("with frame 0's timestamp", 7.0, keep.timestamp)
 keep.close
 
 # ---- sizes that cannot be YUYV ----
@@ -383,6 +548,229 @@ if T
   with_sim({ width: 320, height: 240 }, 640, 480) do |cam|
     assert_equal("sim: a driver that chooses another size", [320, 240, [240, 320]],
                  [cam.width, cam.height, cam.read_gray.shape])
+  end
+
+  # -- timestamps --
+  # The simulated driver stamps a buffer as uvcvideo does by default: with the
+  # start of its frame, on the monotonic clock. That clock starts at an uptime
+  # of ten days, so the times are as large as on a machine that has been up
+  # for a while, and SimCamera.now reads it, as GPU::Camera.now reads the
+  # real one.
+  def sim_frame_start_us(k)
+    state = T.sim_state
+    state[:t0] + k * state[:period]
+  end
+
+  def sim_frame_start(k)
+    state = T.sim_state
+    (state[:t0] + k * state[:period]) / 1_000_000.0
+  end
+
+  with_sim do |cam|
+    assert_equal("sim: no timestamp before the first frame", [nil, nil], [cam.timestamp, cam.timestamp_source])
+    k0, = sim_read(cam)
+    assert_equal("sim: the timestamp of a frame is the driver's: the start of that frame, in seconds",
+                 [sim_frame_start(k0), :driver], [cam.timestamp, cam.timestamp_source])
+    assert_true("sim: it is a Float", cam.timestamp.is_a?(Float))
+    assert_true("sim: the simulated clock is ten days up", cam.timestamp > 864_000.0 && cam.timestamp < 864_010.0, cam.timestamp.to_s)
+    assert_equal("sim: at that uptime the timestamp is the frame's start to the exact microsecond",
+                 sim_frame_start_us(k0), (cam.timestamp * 1_000_000).round)
+    assert_equal("sim: now reads the clock of the timestamps", T.sim_state[:now] / 1_000_000.0, T::SimCamera.now)
+    age = T::SimCamera.now - cam.timestamp
+    assert_true("sim: so now - timestamp is the frame's age: 25 ms, the time it took to arrive", age >= 0.025 && age < 0.0251, age.to_s)
+    stamps = [cam.timestamp]
+    numbers = [k0]
+    ages = []
+    4.times do
+      T.sim_pause(2000)
+      numbers << sim_read(cam)[0]
+      stamps << cam.timestamp
+      ages << T::SimCamera.now - cam.timestamp
+    end
+    assert_true("sim: a reader faster than the camera: every frame is 25 ms old by now - timestamp",
+                ages.all? { |a| a >= 0.025 && a < 0.0252 }, ages.inspect)
+    assert_equal("sim: a reader faster than the camera: each timestamp is its own frame's", numbers.map { |k| sim_frame_start(k) }, stamps)
+    steps = []
+    4.times { |i| steps << ((stamps[i + 1] - stamps[i]) * 1_000_000).round }
+    assert_equal("sim: and they are one frame period apart, to the microsecond", [PERIOD] * 4, steps)
+
+    T.sim_pause(500_000)
+    k, = sim_read(cam)
+    age = T::SimCamera.now - cam.timestamp
+    assert_equal("sim: after a pause of 0.5 s frames were dropped, and the timestamp is that of the frame returned",
+                 [true, sim_frame_start(k)], [k > numbers.last + 10, cam.timestamp])
+    assert_true("sim: which started 25 ms before read_gray returned", age >= 0.025 && age < 0.026, age.to_s)
+
+    T.sim_set("fail_copy", 1)
+    T.sim_pause(2 * PERIOD)
+    assert_raise("sim: a read that raises", GPU::OutOfMemoryError, "simulated") { cam.read_gray }
+    assert_equal("sim: leaves the timestamp of the last frame returned", sim_frame_start(k), cam.timestamp)
+    k_after, = sim_read(cam)
+    assert_equal("sim: and the next frame has its own", [true, sim_frame_start(k_after)], [k_after > k, cam.timestamp])
+    cam.close
+    assert_equal("sim: the timestamp is still known after close", [sim_frame_start(k_after), :driver],
+                 [cam.timestamp, cam.timestamp_source])
+  end
+  with_sim({ bad_frame: 3 }) do |cam|
+    sim_read(cam)
+    T.sim_pause(3 * PERIOD + 15_000)
+    k, = sim_read(cam)
+    assert_equal("sim: frames 1 and 2 good, 3 bad: the timestamp is frame 2's", [2, sim_frame_start(2)], [k, cam.timestamp])
+  end
+  with_sim({ stall_after: 0 }) do |cam|
+    sim_read(cam)
+    assert_raise("sim: no frame within the deadline", GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
+    assert_equal("sim: leaves the timestamp of frame 0", [sim_frame_start(0), :driver], [cam.timestamp, cam.timestamp_source])
+  end
+  # A driver whose timestamps are on another clock: the frame is stamped with
+  # the monotonic clock when it is taken from the driver. That is after the
+  # frame was complete, and before read_gray returns.
+  with_sim({ no_monotonic: 1 }) do |cam|
+    2.times do |i|
+      T.sim_pause(2 * PERIOD) if i == 1
+      before = T.sim_state[:now]
+      k, = sim_read(cam)
+      state = T.sim_state
+      complete = state[:t0] + k * state[:period] + state[:transfer]
+      at = (cam.timestamp * 1_000_000).round
+      assert_equal("sim: timestamps not on the monotonic clock, read #{i}: the source is the host's clock", :host, cam.timestamp_source)
+      assert_true("sim: and the time is when the frame was taken: after it was complete, during the read",
+                  at >= complete && at >= before && at <= state[:now], [complete, before, at, state[:now]].inspect)
+    end
+  end
+
+  # A buffer flagged as carrying a timestamp copied from elsewhere: not the
+  # monotonic clock either.
+  with_sim({ copy_flag: 1 }) do |cam|
+    before = T.sim_state[:now]
+    sim_read(cam)
+    at = (cam.timestamp * 1_000_000).round
+    assert_equal("sim: timestamps flagged as copied: the source is the host's clock, and the time is during the read",
+                 [:host, true], [cam.timestamp_source, at >= before && at <= T.sim_state[:now]])
+  end
+  # A driver that flags its timestamps as monotonic but stamps with the date:
+  # uvcvideo does, when its `clock` parameter is set to realtime. The flag is
+  # not believed for a time that is ahead of the clock, and the frame is
+  # treated as one without a timestamp, also when it is judged old.
+  date = 1_765_000_000 * 1_000_000   # microseconds: a day in December 2025
+  with_sim({ ts_offset_us: date }) do |cam|
+    before = T.sim_state[:now]
+    k, = sim_read(cam)
+    state = T.sim_state
+    at = (cam.timestamp * 1_000_000).round
+    assert_equal("sim: timestamps of the date, flagged as monotonic: the source is the host's clock", :host, cam.timestamp_source)
+    assert_true("sim: and the time is when the frame was taken, not the date",
+                at >= state[:t0] + k * state[:period] + state[:transfer] && at >= before && at <= state[:now],
+                [before, at, state[:now]].inspect)
+    age = T::SimCamera.now - cam.timestamp
+    assert_true("sim: so now - timestamp is a small age, not 56 years", age >= 0.0 && age < 0.001, age.to_s)
+    T.sim_pause(500_000)
+    _, waited, age, = sim_read(cam)
+    assert_true("sim: after a pause of 0.5 s the old frames are not returned: it waits for one that is 25 ms old",
+                waited > 20_000 && age < 26_000, [waited, age].inspect)
+    assert_equal("sim: which is stamped by the host's clock too", :host, cam.timestamp_source)
+    T.sim_pause(2 * PERIOD)
+    _, waited, = sim_read(cam)
+    assert_true("sim: and after a short pause it does not wait", waited < 1000, waited.to_s)
+  end
+  with_sim({ ts_zero: 1 }) do |cam|
+    before = T.sim_state[:now]
+    sim_read(cam)
+    at = (cam.timestamp * 1_000_000).round
+    assert_equal("sim: timestamps of zero, flagged as monotonic: the host's clock, not 0.0",
+                 [:host, true], [cam.timestamp_source, at >= before && at <= T.sim_state[:now]])
+  end
+  with_sim({ ts_offset_us: 2_000_000 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: a timestamp 2 s ahead of the clock is not believed", :host, cam.timestamp_source)
+  end
+  with_sim({ ts_offset_us: 500_000 }) do |cam|
+    k, = sim_read(cam)
+    assert_equal("sim: one 0.5 s ahead is: a driver's clock may be read a little differently",
+                 [:driver, sim_frame_start_us(k) + 500_000], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+  end
+  # A driver whose timestamps are behind the clock. A timestamp that is behind
+  # may be that of a frame that waited for the program. But a frame that
+  # arrived while read_gray waited for it has not waited, so if its timestamp
+  # is more than 2 s and 10 frame periods behind, the driver's clock is behind:
+  # the timestamp is not believed, then and for the frames after it, and the
+  # frames are treated as ones without a timestamp.
+  hour = 3_600_000_000
+  with_sim({ ts_offset_us: -hour }) do |cam|
+    before = T.sim_state[:now]
+    k, = sim_read(cam)
+    state = T.sim_state
+    at = (cam.timestamp * 1_000_000).round
+    assert_equal("sim: timestamps an hour behind the clock: the source is the host's clock", :host, cam.timestamp_source)
+    assert_true("sim: and the time is when the frame was taken, not an hour ago",
+                at >= state[:t0] + k * state[:period] + state[:transfer] && at >= before && at <= state[:now],
+                [before, at, state[:now]].inspect)
+    T.sim_pause(2 * PERIOD)
+    k2, waited, = sim_read(cam)
+    assert_equal("sim: after a short pause the frame that waited is returned at once, by the host's clock too",
+                 [k + 2, true, :host], [k2, waited < 1000, cam.timestamp_source])
+    T.sim_pause(500_000)
+    _, waited, age, = sim_read(cam)
+    assert_true("sim: after a pause of 0.5 s the old frames are not returned: it waits for one that is 25 ms old",
+                waited > 20_000 && age < 26_000 && cam.timestamp_source == :host, [waited, age, cam.timestamp_source].inspect)
+    reads = []
+    4.times { T.sim_pause(2000); reads << sim_read(cam)[0] }
+    assert_equal("sim: a reader faster than the camera gets every frame of such a driver", [1, 1, 1], [reads[1] - reads[0], reads[2] - reads[1], reads[3] - reads[2]])
+  end
+  # The driver's clock is changed while the camera runs, as uvcvideo's can be.
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("ts_offset_us", -hour)
+    k, waited, age, = sim_read(cam)
+    assert_equal("sim: a clock that falls an hour behind while frames wait: they look old, and read_gray waits for the next, which is not believed",
+                 [true, true, :host], [waited > 1000, age < 2 * PERIOD, cam.timestamp_source])
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("ts_offset_us", 0)
+    sim_read(cam)                          # frames stamped an hour behind were waiting; the next comes after a wait
+    T.sim_pause(2000)
+    k, = sim_read(cam)
+    assert_equal("sim: when the clock is right again, the timestamps are the driver's again",
+                 [:driver, sim_frame_start_us(k)], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+  end
+  # With the right clock, a frame that waited keeps its timestamp, however old:
+  # after 3 s away the old frames are given back by their age, and the one
+  # that is returned is new. A driver with one buffer shows that the age is
+  # used: the count of full buffers says nothing there.
+  [4, 1].each do |buffers|
+    with_sim({ reqbufs: buffers }) do |cam|
+      sim_read(cam)
+      T.sim_pause(3_000_000)
+      k, waited, age, = sim_read(cam)
+      assert_equal("sim: the right clock, #{buffers} buffer(s), 3 s away: a new frame, with the driver's timestamp",
+                   [true, true, :driver, sim_frame_start_us(k)],
+                   [waited > 20_000, age < 26_000, cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+    end
+  end
+  # Inside the bound a timestamp is believed. A camera of 1 frame a second
+  # whose frames take 0.9 s to arrive, with timestamps 1.5 s behind: 2.4 s
+  # behind when a frame is taken, inside the 10 periods.
+  with_sim({ period_us: 1_000_000, transfer_us: 900_000, ts_offset_us: -1_500_000 }) do |cam|
+    k, = sim_read(cam)
+    assert_equal("sim: a timestamp 2.4 s behind at 1 frame a second, inside the bound of 10 periods, is the driver's",
+                 [:driver, sim_frame_start_us(k) - 1_500_000], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+  end
+  with_sim({ period_us: 1_000_000, transfer_us: 900_000, ts_offset_us: -9_500_000 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: one 10.4 s behind, past it, is not", :host, cam.timestamp_source)
+  end
+  # At 30 frames a second the bound is 2 s. A timestamp just inside it is
+  # believed, and is then more than three frame periods old, so the frame
+  # counts as old: a driver that is behind by 0.1 to 2 s gets no frame, and
+  # read_gray says so. No driver is known to do that.
+  with_sim({ ts_offset_us: -1_900_000 }) do |cam|
+    assert_raise("sim: timestamps 1.9 s behind at 30 frames a second, just inside the bound: no frame is returned",
+                 GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
+    assert_equal("sim: and there is no timestamp", [nil, nil], [cam.timestamp, cam.timestamp_source])
+  end
+  with_sim({ ts_offset_us: -2_000_000 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: timestamps 2.0 s behind, 2.025 s when the frame is taken, just past the bound: the host's clock", :host, cam.timestamp_source)
   end
 
   # -- a fresh frame is returned at once, an old one is not returned --

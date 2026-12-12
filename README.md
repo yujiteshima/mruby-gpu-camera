@@ -9,6 +9,7 @@
 ```ruby
 cam = GPU::Camera.open("/dev/video0", 640, 480)   # a V4L2 camera that gives YUYV
 frame = cam.read_gray                             # GPU::UInt8, shape [480, 640]: the luma
+t = cam.timestamp                                 # when it was captured: seconds on CLOCK_MONOTONIC
 # ... crop, filter and transform it with mruby-gpu-narray, on the GPU ...
 cam.close
 ```
@@ -22,9 +23,12 @@ It moves the V4L2 capture of [mruby-gpu](https://github.com/yujiteshima/mruby-gp
 | | |
 |---|---|
 | `GPU::Camera.open(device, width, height)` | Open a V4L2 device, such as `"/dev/video0"`, and start streaming YUYV. Linux only. |
-| `GPU::Camera.open_file(path, width, height, stride = 2 * width)` | Open a file of recorded YUYV frames. Works on every system. |
+| `GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: nil)` | Open a file of recorded YUYV frames. Works on every system. With `fps:`, the frames have timestamps, from `start:` on (0.0 unless given). `start:` without `fps:` raises `ArgumentError`. |
 | `GPU::Camera.v4l2?` | Whether this build can open devices. |
+| `GPU::Camera.now` | The clock of the timestamps, read now: `CLOCK_MONOTONIC`, in seconds, as a Float. |
 | `cam.read_gray` | The luma of the next frame, as a `GPU::UInt8` of shape `[height, width]`. `nil` after the last frame of a file. |
+| `cam.timestamp` | When the frame that the last `read_gray` returned was captured: seconds on `CLOCK_MONOTONIC`, as a Float. `nil` before the first frame, and for a file opened without `fps:`. |
+| `cam.timestamp_source` | Where that time comes from: `:driver`, `:host` or `:fps` (see [Timestamps](#timestamps)). `nil` when there is no timestamp. |
 | `cam.width`, `cam.height` | The size of the frames. |
 | `cam.rewind` | Start a file from its first frame again. |
 | `cam.close`, `cam.closed?` | Stop streaming and close the device or the file. A camera that is no longer referenced is closed by the GC. |
@@ -37,6 +41,62 @@ Things to know:
 - **Errors.** A device or a file that cannot be opened or read raises `GPU::Camera::Error` (a `StandardError`), with the path and the reason. A size that cannot be YUYV, such as an odd width, raises `ArgumentError`.
 
 [docs/numpy-mapping.md](docs/numpy-mapping.md) lists the OpenCV calls these correspond to.
+
+## Timestamps
+
+A program that lines up frames with another sensor's samples needs to know when each frame was captured. After `read_gray` returns a frame, `cam.timestamp` is that time:
+
+```ruby
+frame = cam.read_gray
+t = cam.timestamp   # for example 5231.482913
+```
+
+- **The clock is `CLOCK_MONOTONIC`, and the unit is seconds, as a Float.** It counts from when the machine started, never goes back, and is not moved when the date is set. It is the clock the Linux kernel stamps V4L2 buffers with.
+- **The time is the driver's.** `read_gray` takes it from the V4L2 buffer of the frame it returns (`V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC`). `cam.timestamp_source` is then `:driver`.
+- **Which moment of the frame it is depends on the driver and its settings.** uvcvideo, Linux's driver for USB (UVC) cameras, as it is set up by default (`hwtimestamps=0`), stamps a frame when its first data arrives at the host. `read_gray` returns the frame after all of it has arrived, tens of milliseconds later at 30 frames/s, and the timestamp is the earlier time. With `hwtimestamps=1` uvcvideo replaces that time with one worked out from the camera's own clock. Other drivers stamp the end of a frame, a frame period later. A driver says which in the buffer's flags (`V4L2_BUF_FLAG_TSTAMP_SRC_SOE` or `_EOF`); this gem does not read them, and returns the driver's time as it is. The exposure itself is earlier than any of these, by an amount that depends on the camera.
+- **A driver whose timestamp is not a time on that clock** gives nothing to compare. `read_gray` then reads the clock itself when it takes the frame from the driver, and `cam.timestamp_source` is `:host`. That time is later than the capture, by the time the frame took to arrive and the time it waited for the program. This happens when the buffer is not flagged as monotonic, and when it is flagged but its timestamp cannot be a time on the clock:
+  - it is zero, or more than a second ahead of the clock. uvcvideo with `clock=realtime` stamps its buffers with the date and still flags them as monotonic.
+  - it is behind the clock by more than 2 seconds and 10 frame periods, on a frame that arrived while `read_gray` was waiting for it. Such a frame has not waited anywhere, so the driver's clock is behind; the frames after it are treated the same until one arrives with a timestamp that is not. A frame that did wait for the program keeps its old timestamp, and is given back for its age.
+
+  A driver whose timestamps are behind by less than that, but by more than three frame periods, is not caught: its frames all count as old, and `read_gray` raises after 5 seconds without returning one. No driver is known to do that.
+- **The timestamp belongs to the last frame that was returned.** A `read_gray` that raises, or that returns `nil` at the end of a file, leaves it as it was.
+- **It is exact to a microsecond**, which is what V4L2 gives. A Float holds that for longer than any machine stays up, in a build where a Float is a double (the default). In a build with `MRB_USE_FLOAT32` it is too coarse: a tenth of a millisecond after half an hour of uptime, and worse later.
+
+### Reading the same clock elsewhere
+
+The samples of another sensor must be stamped on the same clock, on the same machine: the clock starts at zero each time the machine starts, so a time means nothing on another machine or after a restart.
+
+| Where | How |
+|---|---|
+| mruby, with this gem | `GPU::Camera.now` |
+| C | `struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);` then `ts.tv_sec + ts.tv_nsec * 1e-9` |
+| CRuby | `Process.clock_gettime(Process::CLOCK_MONOTONIC)` |
+| Python | `time.clock_gettime(time.CLOCK_MONOTONIC)` |
+
+All four return seconds as a float. Do not use `Time.now`: it is the date, which is another clock, and it jumps when the date is corrected. `CLOCK_MONOTONIC_RAW` and `CLOCK_BOOTTIME` are other clocks too.
+
+```ruby
+samples = []                                             # [time, distance]
+samples << [GPU::Camera.now, lidar.read_distance]        # stamp each sample when it is read (lidar is your own object)
+# ...
+frame = cam.read_gray
+nearest = samples.min_by { |time, _| (time - cam.timestamp).abs }
+```
+
+A sample stamped like this carries the time it reached the program, which is later than its measurement by the time it spent on the wire and in the serial driver.
+
+### Recorded frames
+
+A file of raw YUYV carries no times. Say what its frame rate was, and frame n gets the timestamp `start + n / fps`, with `cam.timestamp_source` `:fps`:
+
+```ruby
+cam = GPU::Camera.open_file("frames_640x480.yuyv", 640, 480, fps: 30)                  # 0.0, 0.0333, 0.0667, ...
+cam = GPU::Camera.open_file("frames_640x480.yuyv", 640, 480, fps: 30, start: 5231.48)  # 5231.48, 5231.5133, ...
+```
+
+`fps:` must be 0.001 to 1000000, and `start:` within 1e9 seconds of zero (31 years); the last frame of the file may be at most 2**32 seconds from zero. Inside these limits each frame is at a time of its own, exact to a microsecond; outside them `open_file` raises `ArgumentError`. `start:` without `fps:` raises `ArgumentError` too.
+
+`start:` is the time of the first frame, for a recording that was made together with another sensor's samples: give the time of the first frame on the clock of those samples. Without `fps:` the frames have no timestamp, and `cam.timestamp` is `nil`: a frame rate that was only assumed would line frames up with the wrong samples without a sign of it. `cam.rewind` starts the times again with the frames. The times are those of a camera that never drops a frame; `examples/timestamps.rb` prints the real ones of a camera.
 
 ## Recorded frames
 
@@ -96,7 +156,7 @@ It needs the Vulkan loader and a Vulkan driver, as mruby-gpu-runtime does (`libv
 
 ## Tests
 
-The tests need no camera. They read `test/fixtures/frames_64x48.yuyv`, and write the larger files they need, such as two frames of 640×480, when they run.
+The tests need no camera. They read `test/fixtures/frames_64x48.yuyv`, and write the larger files they need, such as two frames of 640×480, when they run. The timestamps are tested on recorded frames (`fps:` and `start:`, over a recording of 1800 frames) and on the simulated device.
 
 ```sh
 mruby test/camera_test.rb     # the last line is ALL TESTS PASSED
@@ -105,7 +165,7 @@ mruby test/camera_test.rb     # the last line is ALL TESTS PASSED
 Most tests read a frame as a program does, through mruby-gpu-narray: its shape, its values, a crop, a cast to `GPU::SFloat`. The test-only gem in `test/capi` adds what Ruby cannot reach:
 
 - tests that read the buffer's bytes, dtype and shape below mruby-gpu-narray, through the C API of mruby-gpu-runtime
-- tests of reading from a device. `GPUCameraTest::SimCamera` is the code of `GPU::Camera`, built a second time over a simulated V4L2 driver with a simulated clock. The tests pause the program for a chosen time and check which frame each `read_gray` returns and how long it waited, and what happens when the driver marks frames as damaged, refuses a buffer, or the camera is unplugged.
+- tests of reading from a device. `GPUCameraTest::SimCamera` is the code of `GPU::Camera`, built a second time over a simulated V4L2 driver with a simulated clock. The tests pause the program for a chosen time and check which frame each `read_gray` returns, how long it waited and what its timestamp is, and what happens when the driver marks frames as damaged, refuses a buffer, stamps its buffers on another clock (and says so, or flags them as monotonic all the same, ahead of the clock or behind it), or the camera is unplugged. The simulated clock starts at an uptime of ten days, and `GPUCameraTest::SimCamera.now` reads it, so the tests check that `now - timestamp` is a frame's age.
 - the benchmark of `examples/bench_luma.rb`
 
 List it in the build configuration, after this gem, to run every test:
@@ -119,7 +179,7 @@ CI runs them on mruby 3.4.0 and 4.0.0, on x64 and arm64, with Mesa lavapipe. [do
 
 ## Not yet
 
-- Monotonic timestamps on frames, for lining them up with other sensors
+- The real timestamps of a recording, kept in a file next to the frames
 - Colour: `read_gray` returns luma only
 - Formats other than YUYV (MJPEG, NV12), and Raspberry Pi camera modules
 
