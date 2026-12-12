@@ -73,14 +73,21 @@ def yuyv_frame(width, height, f)
   frame
 end
 
-# The luma of that frame: what read_gray must return, byte for byte.
-def luma_frame(width, height, f)
-  frame = ""
+# The luma of that frame, as an Array of rows: what read_gray must return.
+def luma_rows(width, height, f)
+  rows = []
   height.times do |y|
     row = []
     width.times { |x| row << ((x * 3 + y * 7 + f * 31) & 255) }
-    frame << row.pack("C*")
+    rows << row
   end
+  rows
+end
+
+# The same as the bytes of the array: row after row.
+def luma_frame(width, height, f)
+  frame = ""
+  luma_rows(width, height, f).each { |row| frame << row.pack("C*") }
   frame
 end
 
@@ -109,8 +116,10 @@ puts
 
 # TODO(narray#12, narray#13): GPU::UInt8 comes from mruby-gpu-narray. Until its
 # pull request is merged, stand in for it with an empty subclass, which is all
-# that read_gray needs: it wraps a runtime buffer in the class.
-unless GPU.const_defined?(:UInt8)
+# that read_gray needs: it wraps a runtime buffer in the class. The tests that
+# use a frame as an array ("frames as arrays" below) then do not run.
+NARRAY_HAS_UINT8 = GPU.const_defined?(:UInt8)
+unless NARRAY_HAS_UINT8
   puts "NOTE GPU::UInt8 is not in this mruby-gpu-narray yet; the tests use an empty stand-in"
   class GPU::UInt8 < GPU::NArray; end
 end
@@ -140,6 +149,10 @@ assert_true("rewind returns the camera", cam.rewind.equal?(cam))
 again = cam.read_gray
 assert_true("and the first frame can be read again", again.class == GPU::UInt8)
 
+# 640x480 is what Example 1 reads. It is 614400 bytes a frame, so it is made
+# here and not committed.
+VGA = write_frames("tmp_640x480.yuyv", 640, 480, 2)
+
 if T
   assert_equal("a frame's dtype is uint8", "uint8", T.dtype(frame0))
   assert_equal("a frame's shape is [height, width]", [48, 64], T.shape(frame0))
@@ -151,9 +164,7 @@ if T
   assert_bytes("frame 0 is unchanged after frame 1 was read", luma_frame(64, 48, 0), T.bytes(frame0))
   assert_bytes("the frame after rewind is frame 0", luma_frame(64, 48, 0), T.bytes(again))
 
-  # 640x480 is what Example 1 reads. It is 614400 bytes a frame, so it is
-  # made here and not committed.
-  vga = GPU::Camera.open_file(write_frames("tmp_640x480.yuyv", 640, 480, 2), 640, 480)
+  vga = GPU::Camera.open_file(VGA, 640, 480)
   2.times do |f|
     frame = vga.read_gray
     assert_equal("640x480, frame #{f}: shape", [480, 640], T.shape(frame))
@@ -175,6 +186,41 @@ if T
 else
   puts
   puts "SKIP the tests of a frame's bytes, dtype and shape: this mruby was built without test/capi (see the top of this file)"
+end
+
+# ---- frames as arrays ----
+# What a program does with a frame, through mruby-gpu-narray.
+if NARRAY_HAS_UINT8
+  rows = luma_rows(64, 48, 0)
+  assert_equal("frame.shape is [height, width]", [48, 64], frame0.shape)
+  assert_equal("frame.ndim", 2, frame0.ndim)
+  assert_equal("frame.size", 64 * 48, frame0.size)
+  assert_equal("frame.to_a is the Y bytes, row by row", rows, frame0.to_a)
+  assert_equal("frame[y, x] is one pixel", rows[5][7], frame0[5, 7])
+  assert_equal("frame[y, true] is one row", rows[47], frame0[47, true].to_a)
+  total = 0
+  rows.each { |row| row.each { |v| total += v } }
+  assert_equal("frame.sum", total, frame0.sum)
+
+  crop = frame0[8...40, 16...48]
+  assert_equal("a crop keeps the class and has its own shape", [GPU::UInt8, [32, 32]], [crop.class, crop.shape])
+  assert_equal("a crop is those pixels", rows[8...40].map { |row| row[16...48] }, crop.to_a)
+  as_float = crop.cast_to(GPU::SFloat)
+  assert_equal("a crop cast to SFloat", [GPU::SFloat, [32, 32], rows[8][16].to_f, rows[39][47].to_f],
+               [as_float.class, as_float.shape, as_float[0, 0], as_float[31, 31]])
+
+  # The first steps of Example 1: a 640x480 frame, cropped to 256x256.
+  vga = GPU::Camera.open_file(VGA, 640, 480)
+  vga.read_gray
+  frame = vga.read_gray
+  vga.close
+  rows = luma_rows(640, 480, 1)
+  assert_equal("640x480: frame.shape", [480, 640], frame.shape)
+  center = frame[112...368, 192...448]
+  assert_equal("640x480: the 256x256 centre", [[256, 256], rows[112...368].map { |row| row[192...448] }],
+               [center.shape, center.to_a])
+else
+  puts "NOTE the tests of frames as arrays did not run: they need GPU::UInt8 from mruby-gpu-narray"
 end
 
 # ---- closing ----

@@ -51,7 +51,7 @@ V4L2: built in
 ALL TESTS PASSED
 ```
 
-The device's version may differ. A line that starts with `NOTE GPU::UInt8 is not in this mruby-gpu-narray yet` also appears until mruby-gpu-narray's integer dtypes are merged.
+The device's version may differ. Until mruby-gpu-narray's integer dtypes are merged, two lines that start with `NOTE` also appear, and the tests that use a frame as an array do not run. Once they are merged, the count is 64.
 
 ## 4. Frames from the camera
 
