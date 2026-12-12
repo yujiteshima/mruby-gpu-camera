@@ -689,12 +689,88 @@ if T
     assert_equal("sim: one 0.5 s ahead is: a driver's clock may be read a little differently",
                  [:driver, sim_frame_start_us(k) + 500_000], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
   end
-  # A timestamp behind the clock cannot be told from a frame that waited. It
-  # is believed, so every frame of such a driver counts as old, and read_gray
-  # says that no frame came. It does not return frames with a wrong time.
-  with_sim({ ts_offset_us: -3_600_000_000 }) do |cam|
-    assert_raise("sim: timestamps an hour behind the clock: no frame is returned", GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
+  # A driver whose timestamps are behind the clock. A timestamp that is behind
+  # may be that of a frame that waited for the program. But a frame that
+  # arrived while read_gray waited for it has not waited, so if its timestamp
+  # is more than 2 s and 10 frame periods behind, the driver's clock is behind:
+  # the timestamp is not believed, then and for the frames after it, and the
+  # frames are treated as ones without a timestamp.
+  hour = 3_600_000_000
+  with_sim({ ts_offset_us: -hour }) do |cam|
+    before = T.sim_state[:now]
+    k, = sim_read(cam)
+    state = T.sim_state
+    at = (cam.timestamp * 1_000_000).round
+    assert_equal("sim: timestamps an hour behind the clock: the source is the host's clock", :host, cam.timestamp_source)
+    assert_true("sim: and the time is when the frame was taken, not an hour ago",
+                at >= state[:t0] + k * state[:period] + state[:transfer] && at >= before && at <= state[:now],
+                [before, at, state[:now]].inspect)
+    T.sim_pause(2 * PERIOD)
+    k2, waited, = sim_read(cam)
+    assert_equal("sim: after a short pause the frame that waited is returned at once, by the host's clock too",
+                 [k + 2, true, :host], [k2, waited < 1000, cam.timestamp_source])
+    T.sim_pause(500_000)
+    _, waited, age, = sim_read(cam)
+    assert_true("sim: after a pause of 0.5 s the old frames are not returned: it waits for one that is 25 ms old",
+                waited > 20_000 && age < 26_000 && cam.timestamp_source == :host, [waited, age, cam.timestamp_source].inspect)
+    reads = []
+    4.times { T.sim_pause(2000); reads << sim_read(cam)[0] }
+    assert_equal("sim: a reader faster than the camera gets every frame of such a driver", [1, 1, 1], [reads[1] - reads[0], reads[2] - reads[1], reads[3] - reads[2]])
+  end
+  # The driver's clock is changed while the camera runs, as uvcvideo's can be.
+  with_sim do |cam|
+    sim_read(cam)
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("ts_offset_us", -hour)
+    k, waited, age, = sim_read(cam)
+    assert_equal("sim: a clock that falls an hour behind while frames wait: they look old, and read_gray waits for the next, which is not believed",
+                 [true, true, :host], [waited > 1000, age < 2 * PERIOD, cam.timestamp_source])
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("ts_offset_us", 0)
+    sim_read(cam)                          # frames stamped an hour behind were waiting; the next comes after a wait
+    T.sim_pause(2000)
+    k, = sim_read(cam)
+    assert_equal("sim: when the clock is right again, the timestamps are the driver's again",
+                 [:driver, sim_frame_start_us(k)], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+  end
+  # With the right clock, a frame that waited keeps its timestamp, however old:
+  # after 3 s away the old frames are given back by their age, and the one
+  # that is returned is new. A driver with one buffer shows that the age is
+  # used: the count of full buffers says nothing there.
+  [4, 1].each do |buffers|
+    with_sim({ reqbufs: buffers }) do |cam|
+      sim_read(cam)
+      T.sim_pause(3_000_000)
+      k, waited, age, = sim_read(cam)
+      assert_equal("sim: the right clock, #{buffers} buffer(s), 3 s away: a new frame, with the driver's timestamp",
+                   [true, true, :driver, sim_frame_start_us(k)],
+                   [waited > 20_000, age < 26_000, cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+    end
+  end
+  # Inside the bound a timestamp is believed. A camera of 1 frame a second
+  # whose frames take 0.9 s to arrive, with timestamps 1.5 s behind: 2.4 s
+  # behind when a frame is taken, inside the 10 periods.
+  with_sim({ period_us: 1_000_000, transfer_us: 900_000, ts_offset_us: -1_500_000 }) do |cam|
+    k, = sim_read(cam)
+    assert_equal("sim: a timestamp 2.4 s behind at 1 frame a second, inside the bound of 10 periods, is the driver's",
+                 [:driver, sim_frame_start_us(k) - 1_500_000], [cam.timestamp_source, (cam.timestamp * 1_000_000).round])
+  end
+  with_sim({ period_us: 1_000_000, transfer_us: 900_000, ts_offset_us: -9_500_000 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: one 10.4 s behind, past it, is not", :host, cam.timestamp_source)
+  end
+  # At 30 frames a second the bound is 2 s. A timestamp just inside it is
+  # believed, and is then more than three frame periods old, so the frame
+  # counts as old: a driver that is behind by 0.1 to 2 s gets no frame, and
+  # read_gray says so. No driver is known to do that.
+  with_sim({ ts_offset_us: -1_900_000 }) do |cam|
+    assert_raise("sim: timestamps 1.9 s behind at 30 frames a second, just inside the bound: no frame is returned",
+                 GPU::Camera::Error, "no frame within 5000 ms") { cam.read_gray }
     assert_equal("sim: and there is no timestamp", [nil, nil], [cam.timestamp, cam.timestamp_source])
+  end
+  with_sim({ ts_offset_us: -2_000_000 }) do |cam|
+    sim_read(cam)
+    assert_equal("sim: timestamps 2.0 s behind, 2.025 s when the frame is taken, just past the bound: the host's clock", :host, cam.timestamp_source)
   end
 
   # -- a fresh frame is returned at once, an old one is not returned --

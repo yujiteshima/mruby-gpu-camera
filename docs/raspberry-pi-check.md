@@ -47,7 +47,7 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-204 tests, 204 passed, 0 failed
+216 tests, 216 passed, 0 failed
 ALL TESTS PASSED
 ```
 
@@ -153,9 +153,9 @@ the timestamps come from: :driver
 ```
 
 - The first two lines are uvcvideo's settings. The numbers below are for these, the defaults: with `hwtimestamps` at 1 the driver replaces the time of a frame's first data with one worked out from the camera's clock, and the ages differ.
-- The last line must say `:driver`. `:host` means the driver's timestamp was not usable as a time on `CLOCK_MONOTONIC`: the buffers are not flagged as monotonic, or they are flagged and the time is zero or ahead of the clock, as with uvcvideo's `clock` set to realtime. Please report the camera, the two settings and the output of `v4l2-ctl -d /dev/video0 --all`.
+- The last line must say `:driver`. `:host` means the driver's timestamp was not usable as a time on `CLOCK_MONOTONIC`: the buffers are not flagged as monotonic, or they are flagged and the time is zero, ahead of the clock (as with uvcvideo's `clock` set to realtime), or seconds behind it. Please report the camera, the two settings and the output of `v4l2-ctl -d /dev/video0 --all`.
 - `:driver` alone does not show that the clock is the right one: the ages do. Every age, the first frame's too, must be positive and under two frame periods: about 25 to 60 ms at 30 frames/s. The first read takes longer than the others, because the camera starts, but the frame it returns is a new one. An age that is negative, or longer than two frame periods, means the timestamp and `GPU::Camera.now` are not the same clock, or the driver stamps another moment of the frame. Please report the lines.
-- A run that ends with `no frame within 5000 ms` and prints no frame can mean timestamps that are behind the clock: every frame then counts as old.
+- A run that ends with `no frame within 5000 ms` and prints no frame can mean timestamps that are behind the clock by a part of a second to 2 seconds: every frame then counts as old.
 - The steps are the frame period, 33.3 ms at 30 frames/s, each within a millisecond or so of it. This loop does nothing between reads, so no frame is skipped.
 
 The timestamps have run only against the simulated driver so far, where a buffer is stamped with the start of its frame; this step is their first run with a camera.

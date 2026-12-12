@@ -19,6 +19,8 @@
 #define CAMERA_V4L2_MAX_BUFFERS   8   /* how many are mapped, if the driver wants more */
 #define CAMERA_V4L2_FRESH_PERIODS 3   /* a frame older than this many frame periods is stale */
 #define CAMERA_V4L2_STAMP_AHEAD_US 1000000   /* a timestamp further ahead of the clock than this is not on it */
+#define CAMERA_V4L2_STAMP_BEHIND_US 2000000  /* nor is one further behind than this and than the periods */
+#define CAMERA_V4L2_STAMP_BEHIND_PERIODS 10  /* below, on a frame that arrived while the capture waited for it */
 
 typedef struct camera_v4l2 {
   int      fd;                                /* -1 when closed */
@@ -33,6 +35,7 @@ typedef struct camera_v4l2 {
   int      have_last;                         /* the two below are set */
   int64_t  last_ts_us;                        /* the timestamp of the last good frame seen */
   uint32_t last_sequence;                     /* and its sequence number */
+  int      stamps_behind;                     /* the driver's timestamps are behind the clock */
   int64_t  frame_ts_us;                       /* when the frame of the last capture was captured:
                                                * microseconds on CLOCK_MONOTONIC */
   int      frame_ts_driver;                   /* 1: that is the driver's timestamp. 0: the driver's
@@ -59,8 +62,9 @@ int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t
  * CLOCK_MONOTONIC. It is the buffer's timestamp when the driver stamps its
  * buffers on that clock, and cam->frame_ts_driver is then 1: the buffer is
  * flagged V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC, and its timestamp is more than
- * zero and at most CAMERA_V4L2_STAMP_AHEAD_US ahead of the clock (a driver
- * can flag a timestamp of the date's clock as monotonic). uvcvideo's, as it
+ * zero, at most CAMERA_V4L2_STAMP_AHEAD_US ahead of the clock, and not from
+ * a clock that is behind it (a driver can flag a timestamp of another clock
+ * as monotonic; see stamp_is_usable() in v4l2_capture.c). uvcvideo's, as it
  * is set up by default, is the time the frame's first data arrived. Which
  * moment of the frame a driver stamps (V4L2_BUF_FLAG_TSTAMP_SRC_*) is not
  * looked at. Otherwise the time is the clock's reading when the frame was
