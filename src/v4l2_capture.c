@@ -264,7 +264,7 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
   const int64_t deadline = now_us() + (int64_t)CAPTURE_TIMEOUT_MS * 1000;
   int      newest       = -1;   /* the newest good frame taken so far */
   int      newest_timed = 0;    /* its timestamp is on CLOCK_MONOTONIC */
-  int64_t  newest_ts    = 0;
+  int64_t  newest_ts    = 0;    /* its time on that clock: the driver's, or else when it was taken */
   uint32_t taken        = 0;    /* buffers taken since the last wait */
   uint32_t dropped      = 0;    /* frames the driver marked bad, or cut short */
 
@@ -307,9 +307,15 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
         goto error;
       }
       newest       = (int)buf.index;
-      newest_ts    = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
       newest_timed = (buf.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
-      if (newest_timed) note_frame(cam, newest_ts, buf.sequence);
+      if (newest_timed) {
+        newest_ts = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
+        note_frame(cam, newest_ts, buf.sequence);
+      } else {
+        /* A timestamp on another clock cannot be compared with anything
+         * here. What is known is that the frame was complete by now. */
+        newest_ts = now_us();
+      }
       continue;   /* is there a newer one still? */
     }
 
@@ -335,7 +341,9 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
     }
   }
 
-  cam->held = newest;
+  cam->held            = newest;
+  cam->frame_ts_us     = newest_ts;
+  cam->frame_ts_driver = newest_timed;
   *data = cam->buffers[newest];
   return 0;
 
