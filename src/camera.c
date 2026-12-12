@@ -200,7 +200,8 @@ static mrb_value camera_s_open(mrb_state *mrb, mrb_value klass) {
  * recording from a device whose bytesperline is more than 2 * width).
  *
  * It carries no times either. With `fps`, frame n has the timestamp
- * start + n / fps; without it, the frames have none. */
+ * start + n / fps; without it, the frames have none, and `start` is refused.
+ * The limits on both are in frame_time.h. */
 static mrb_value camera_s_open_file(mrb_state *mrb, mrb_value klass) {
   const char *path;
   mrb_int width, height, stride = 0;
@@ -254,6 +255,12 @@ static mrb_value camera_s_open_file(mrb_state *mrb, mrb_value klass) {
     mrb_raisef(mrb, camera_error(mrb),
                "GPU::Camera.open_file: %s: %i bytes is not a whole number of %ix%i YUYV frames (%i bytes each)",
                path, (mrb_int)st.st_size, width, height, (mrb_int)frame);
+  }
+
+  char why[CAMERA_TIME_ERROR_SIZE];
+  if (camera_timeline_check(&timeline, (uint64_t)((size_t)st.st_size / frame), why, sizeof(why)) < 0) {
+    camera_shutdown(mrb, cam);
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "GPU::Camera.open_file: %s: %s", path, why);
   }
 
   cam->scratch = (uint8_t *)mrb_malloc(mrb, frame);
@@ -411,8 +418,9 @@ static mrb_value camera_timestamp(mrb_state *mrb, mrb_value self) {
 /* ---- cam.timestamp_source -> :driver, :host, :fps, or nil ----
  *
  * :driver  the V4L2 buffer's timestamp
- * :host    the driver's timestamps are not on CLOCK_MONOTONIC: the clock was
- *          read when the frame was taken from the driver, so the time is late
+ * :host    the driver's timestamp is not a time on CLOCK_MONOTONIC: the clock
+ *          was read when the frame was taken from the driver, so the time is
+ *          late
  * :fps     a recording: computed from the frame's number */
 static mrb_value camera_timestamp_source(mrb_state *mrb, mrb_value self) {
   switch (camera_get(mrb, self)->time_source) {

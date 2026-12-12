@@ -18,6 +18,7 @@
 #define CAMERA_V4L2_BUFFERS       4   /* how many are asked for */
 #define CAMERA_V4L2_MAX_BUFFERS   8   /* how many are mapped, if the driver wants more */
 #define CAMERA_V4L2_FRESH_PERIODS 3   /* a frame older than this many frame periods is stale */
+#define CAMERA_V4L2_STAMP_AHEAD_US 1000000   /* a timestamp further ahead of the clock than this is not on it */
 
 typedef struct camera_v4l2 {
   int      fd;                                /* -1 when closed */
@@ -35,8 +36,8 @@ typedef struct camera_v4l2 {
   int64_t  frame_ts_us;                       /* when the frame of the last capture was captured:
                                                * microseconds on CLOCK_MONOTONIC */
   int      frame_ts_driver;                   /* 1: that is the driver's timestamp. 0: the driver's
-                                               * is on another clock, and it is the clock's reading
-                                               * when the frame was taken from the driver */
+                                               * is not a time on that clock, and it is the clock's
+                                               * reading when the frame was taken from the driver */
   char     error[200];                        /* why the last call failed */
 } camera_v4l2;
 
@@ -56,11 +57,17 @@ int camera_v4l2_open(camera_v4l2 *cam, const char *dev, uint32_t width, uint32_t
  *
  * The frame's time is left in cam->frame_ts_us, in microseconds on
  * CLOCK_MONOTONIC. It is the buffer's timestamp when the driver stamps its
- * buffers on that clock (V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), and
- * cam->frame_ts_driver is then 1. A UVC camera's is the time the frame's
- * first data arrived. Otherwise it is the clock's reading when the frame was
+ * buffers on that clock, and cam->frame_ts_driver is then 1: the buffer is
+ * flagged V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC, and its timestamp is more than
+ * zero and at most CAMERA_V4L2_STAMP_AHEAD_US ahead of the clock (a driver
+ * can flag a timestamp of the date's clock as monotonic). uvcvideo's, as it
+ * is set up by default, is the time the frame's first data arrived. Which
+ * moment of the frame a driver stamps (V4L2_BUF_FLAG_TSTAMP_SRC_*) is not
+ * looked at. Otherwise the time is the clock's reading when the frame was
  * taken from the driver, which is later than the capture by the transfer and
- * by however long the frame waited, and cam->frame_ts_driver is 0.
+ * by however long the frame waited, and cam->frame_ts_driver is 0. Such a
+ * frame counts as old by the number of buffers that were full, as one
+ * without a timestamp does.
  *
  * Returns 0, or -1 with cam->error set and no frame held: when no good frame
  * arrives in 5 seconds, or when a call to the driver fails. A failed capture

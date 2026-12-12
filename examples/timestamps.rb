@@ -13,8 +13,9 @@
 # the step from the frame before. For a camera it also prints the frame's age
 # when read_gray returned: GPU::Camera.now reads the same clock. With a UVC
 # camera at 30 frames/s, expect steps of 33.3 ms (or a multiple, when frames
-# were skipped) and ages of 25 to 60 ms: the timestamp is the time the frame
-# started to arrive, and the frame is returned when all of it has.
+# were skipped) and ages of 25 to 60 ms, the first frame's too: the timestamp
+# is the time the frame started to arrive (with uvcvideo's default settings),
+# and the frame is returned when all of it has.
 #
 # A file has no times of its own: frame n is at n / fps.
 
@@ -40,5 +41,5 @@ count.times do |n|
   previous = t
 end
 puts "the timestamps come from: #{cam.timestamp_source.inspect}"
-puts "  (:driver is the V4L2 buffer's timestamp; :host is the clock read when the frame was taken from the driver, because the driver's timestamps are on another clock; :fps is n / fps)"
+puts "  (:driver is the V4L2 buffer's timestamp; :host is the clock read when the frame was taken from the driver, because the driver's timestamp is not a time on CLOCK_MONOTONIC; :fps is n / fps)"
 cam.close

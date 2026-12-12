@@ -1,6 +1,6 @@
 # The check with a camera, on a Raspberry Pi 5
 
-CI and the tests use recorded frames and a simulated driver, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. Steps 2, 3 and 7 have been run on a Pi 5 without a camera (steps 2 and 3 again with the timestamps, on 2026-12-13); the steps that need one have not.
+CI and the tests use recorded frames and a simulated driver, and no machine in CI has a camera. This is what to run on a Raspberry Pi 5 with a USB (UVC) camera, and what to expect. Steps 2, 3 and 7 have been run on a Pi 5 without a camera (steps 2 and 3 again with the timestamps, on 2026-12-13, when there were 170 tests); the steps that need one have not.
 
 The capture code runs in the tests against a simulated V4L2 driver (`test/capi/src/sim_driver.c`), which models the kernel's buffer queue and a UVC camera's timing. Streaming from a real device has not run anywhere yet: steps 4 to 6 are its first run.
 
@@ -47,7 +47,7 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-170 tests, 170 passed, 0 failed
+204 tests, 204 passed, 0 failed
 ALL TESTS PASSED
 ```
 
@@ -135,22 +135,27 @@ Expect `GPU::Camera::Error`, with `not a video capture device` for the camera's 
 ## 9. Timestamps
 
 ```sh
+cat /sys/module/uvcvideo/parameters/clock /sys/module/uvcvideo/parameters/hwtimestamps
 $M examples/timestamps.rb /dev/video0 640 480 10
 ```
 
 Expect, at 30 frames/s and with other numbers:
 
 ```
+CLOCK_MONOTONIC
+0
 source: /dev/video0, 640x480
-frame 0: timestamp 5231.482913 s, 412.37 ms old when read_gray returned
+frame 0: timestamp 5231.482913 s, 31.61 ms old when read_gray returned
 frame 1: timestamp 5231.516244 s, 33.33 ms after the last, 31.52 ms old when read_gray returned
 frame 2: timestamp 5231.549577 s, 33.33 ms after the last, 31.48 ms old when read_gray returned
 ...
 the timestamps come from: :driver
 ```
 
-- The last line must say `:driver`. `:host` means the driver does not stamp its buffers on `CLOCK_MONOTONIC`; please report the camera and the output of `v4l2-ctl -d /dev/video0 --all`.
+- The first two lines are uvcvideo's settings. The numbers below are for these, the defaults: with `hwtimestamps` at 1 the driver replaces the time of a frame's first data with one worked out from the camera's clock, and the ages differ.
+- The last line must say `:driver`. `:host` means the driver's timestamp was not usable as a time on `CLOCK_MONOTONIC`: the buffers are not flagged as monotonic, or they are flagged and the time is zero or ahead of the clock, as with uvcvideo's `clock` set to realtime. Please report the camera, the two settings and the output of `v4l2-ctl -d /dev/video0 --all`.
+- `:driver` alone does not show that the clock is the right one: the ages do. Every age, the first frame's too, must be positive and under two frame periods: about 25 to 60 ms at 30 frames/s. The first read takes longer than the others, because the camera starts, but the frame it returns is a new one. An age that is negative, or longer than two frame periods, means the timestamp and `GPU::Camera.now` are not the same clock, or the driver stamps another moment of the frame. Please report the lines.
+- A run that ends with `no frame within 5000 ms` and prints no frame can mean timestamps that are behind the clock: every frame then counts as old.
 - The steps are the frame period, 33.3 ms at 30 frames/s, each within a millisecond or so of it. This loop does nothing between reads, so no frame is skipped.
-- The ages are positive and under two frame periods, apart from the first frame's. An age that is negative, or seconds long, means the timestamp and `GPU::Camera.now` are not on the same clock. Please report the lines.
 
 The timestamps have run only against the simulated driver so far, where a buffer is stamped with the start of its frame; this step is their first run with a camera.

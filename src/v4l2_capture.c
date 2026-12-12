@@ -240,6 +240,21 @@ static void note_frame(camera_v4l2 *cam, int64_t ts_us, uint32_t sequence) {
   cam->last_sequence = sequence;
 }
 
+/* Whether a buffer's timestamp is a time on CLOCK_MONOTONIC.
+ *
+ * The flag alone does not say so. uvcvideo's `clock` parameter can be set to
+ * the date's clock while the driver runs, and the buffers are then stamped
+ * with the date and still flagged as monotonic; a driver can also leave the
+ * timestamp at zero. A frame cannot have been captured after it was taken, so
+ * a timestamp more than CAMERA_V4L2_STAMP_AHEAD_US ahead of the clock is not
+ * on it: the date is decades ahead of any uptime. A timestamp that is too
+ * early cannot be told from a frame that waited, and is believed; is_stale()
+ * then finds every such frame old, and the capture ends at its deadline. */
+static int stamp_is_usable(uint32_t flags, int64_t ts_us, int64_t now) {
+  if ((flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) != V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC) return 0;
+  return ts_us > 0 && ts_us <= now + CAMERA_V4L2_STAMP_AHEAD_US;
+}
+
 /* Whether the newest frame in hand is too old to return.
  *
  * With timestamps on CLOCK_MONOTONIC and a known frame period, a frame is
@@ -307,14 +322,15 @@ int camera_v4l2_capture(camera_v4l2 *cam, const uint8_t **data) {
         goto error;
       }
       newest       = (int)buf.index;
-      newest_timed = (buf.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+      const int64_t taken_at = now_us();
+      newest_ts    = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
+      newest_timed = stamp_is_usable(buf.flags, newest_ts, taken_at);
       if (newest_timed) {
-        newest_ts = (int64_t)buf.timestamp.tv_sec * 1000000 + buf.timestamp.tv_usec;
         note_frame(cam, newest_ts, buf.sequence);
       } else {
         /* A timestamp on another clock cannot be compared with anything
          * here. What is known is that the frame was complete by now. */
-        newest_ts = now_us();
+        newest_ts = taken_at;
       }
       continue;   /* is there a newer one still? */
     }

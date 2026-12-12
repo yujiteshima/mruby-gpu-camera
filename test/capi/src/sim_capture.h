@@ -13,6 +13,14 @@
 #define camera_v4l2_release sim_camera_v4l2_release
 #define camera_v4l2_close   sim_camera_v4l2_close
 
+/* The same for src/frame_time.c (sim_frame_time.c), whose clock is then the
+ * simulated one. */
+#define camera_time_now     sim_camera_time_now
+#define camera_time_from_us sim_camera_time_from_us
+#define camera_timeline_set sim_camera_timeline_set
+#define camera_timeline_at  sim_camera_timeline_at
+#define camera_timeline_check sim_camera_timeline_check
+
 /* The class is GPUCameraTest::SimCamera, set up by sim_camera_class_init(). */
 #define CAMERA_MODULE_NAME "GPUCameraTest"
 #define CAMERA_CLASS_NAME  "SimCamera"

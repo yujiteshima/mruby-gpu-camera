@@ -17,8 +17,15 @@
 
 #define CAMERA_TIME_ERROR_SIZE 160
 
-/* The largest frame rate a recording may be given, in frames a second. */
-#define CAMERA_TIMELINE_MAX_FPS 1000000.0
+/* The frame rates a recording may be given, in frames a second; the largest
+ * time its first frame may have, in seconds either side of zero (about 31
+ * years); and the largest time any of its frames may have. Up to that last
+ * one, 2**32 seconds, a double holds a time to better than a microsecond, so
+ * each frame of a timeline is at a time of its own. */
+#define CAMERA_TIMELINE_MIN_FPS   0.001
+#define CAMERA_TIMELINE_MAX_FPS   1000000.0
+#define CAMERA_TIMELINE_MAX_START 1e9
+#define CAMERA_TIMELINE_MAX_TIME  4294967296.0
 
 /* Read CLOCK_MONOTONIC into `*seconds`. */
 int camera_time_now(double *seconds, char *error, size_t error_size);
@@ -35,10 +42,15 @@ typedef struct camera_timeline {
   double start;   /* the time of frame 0, in seconds */
 } camera_timeline;
 
-/* Set the timeline. `fps` must be more than 0 and at most
- * CAMERA_TIMELINE_MAX_FPS, and `start` a finite number. On failure the
- * timeline is left without times. */
+/* Set the timeline. `fps` must be CAMERA_TIMELINE_MIN_FPS to
+ * CAMERA_TIMELINE_MAX_FPS, and `start` within CAMERA_TIMELINE_MAX_START of
+ * zero. On failure the timeline is left without times. */
 int camera_timeline_set(camera_timeline *tl, double fps, double start, char *error, size_t error_size);
+
+/* Check that a recording of `frames` frames fits the timeline: that its last
+ * frame is at most CAMERA_TIMELINE_MAX_TIME from zero. Passes for a timeline
+ * without times. */
+int camera_timeline_check(const camera_timeline *tl, uint64_t frames, char *error, size_t error_size);
 
 /* The time of frame `frame`. Only for a timeline that is timed. Each time is
  * computed from the frame's number, not added up, so the error does not grow

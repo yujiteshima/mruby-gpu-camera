@@ -1,4 +1,9 @@
-/* frame_time.c -- see frame_time.h. Core C, without mruby. */
+/* frame_time.c -- see frame_time.h. Core C, without mruby.
+ *
+ * test/capi builds this file a second time, with CAMERA_V4L2_SIMULATED, so
+ * that GPUCameraTest::SimCamera.now reads the simulated clock, the one the
+ * simulated driver stamps its buffers with.
+ */
 
 /* clock_gettime(), also when the build asks for strict C99. */
 #ifndef _POSIX_C_SOURCE
@@ -8,10 +13,12 @@
 #include "frame_time.h"
 
 #include <errno.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#ifdef CAMERA_V4L2_SIMULATED
+#include "sim_videodev2.h"   /* must be the last include: it redirects clock_gettime() */
+#endif
 
 int camera_time_now(double *seconds, char *error, size_t error_size) {
   struct timespec ts;
@@ -33,18 +40,31 @@ int camera_timeline_set(camera_timeline *tl, double fps, double start, char *err
   tl->fps   = 0.0;
   tl->start = 0.0;
   /* The comparisons are false for a NaN, which is refused with the rest. */
-  if (!(fps > 0.0 && fps <= CAMERA_TIMELINE_MAX_FPS)) {
-    snprintf(error, error_size, "fps: %g: a frame rate must be more than 0 and at most %g frames a second",
-             fps, CAMERA_TIMELINE_MAX_FPS);
+  if (!(fps >= CAMERA_TIMELINE_MIN_FPS && fps <= CAMERA_TIMELINE_MAX_FPS)) {
+    snprintf(error, error_size, "fps: %g: a frame rate must be %g to %g frames a second",
+             fps, CAMERA_TIMELINE_MIN_FPS, CAMERA_TIMELINE_MAX_FPS);
     return -1;
   }
-  if (!isfinite(start)) {
-    snprintf(error, error_size, "start: %g: the time of the first frame must be a finite number of seconds", start);
+  if (!(start >= -CAMERA_TIMELINE_MAX_START && start <= CAMERA_TIMELINE_MAX_START)) {
+    snprintf(error, error_size, "start: %g: the time of the first frame must be within %g seconds of zero",
+             start, CAMERA_TIMELINE_MAX_START);
     return -1;
   }
   tl->timed = 1;
   tl->fps   = fps;
   tl->start = start;
+  return 0;
+}
+
+int camera_timeline_check(const camera_timeline *tl, uint64_t frames, char *error, size_t error_size) {
+  if (!tl->timed || frames == 0) return 0;
+  double last = camera_timeline_at(tl, frames - 1);
+  if (!(last >= -CAMERA_TIMELINE_MAX_TIME && last <= CAMERA_TIMELINE_MAX_TIME)) {
+    snprintf(error, error_size,
+             "fps: %g, start: %g: the last of the %.0f frames would be at %g seconds, past the %g that a time may be",
+             tl->fps, tl->start, (double)frames, last, CAMERA_TIMELINE_MAX_TIME);
+    return -1;
+  }
   return 0;
 }
 
