@@ -13,8 +13,8 @@
 #define camera_v4l2_release sim_camera_v4l2_release
 #define camera_v4l2_close   sim_camera_v4l2_close
 
-/* The same for src/frame_time.c (sim_frame_time.c), whose clock is then the
- * simulated one. */
+/* The same for src/core/frame_time.c (sim_frame_time.c), whose clock is
+ * then the simulated one. */
 #define camera_time_now     sim_camera_time_now
 #define camera_time_from_us sim_camera_time_from_us
 #define camera_timeline_set sim_camera_timeline_set

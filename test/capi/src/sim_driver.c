@@ -1,9 +1,9 @@
 /* sim_driver.c -- a simulated V4L2 capture driver, in simulated time.
  *
- * src/v4l2_capture.c is built against it (sim_capture.c), so the capture loop
- * runs without a camera: test/camera_test.rb opens GPUCameraTest::SimCamera,
- * moves the clock with sim_pause, and looks at which frame each read returns
- * and how long it waited.
+ * src/core/v4l2_capture.c is built against it (sim_capture.c), so the
+ * capture loop runs without a camera: test/camera_test.rb opens
+ * GPUCameraTest::SimCamera, moves the clock with sim_pause, and looks at
+ * which frame each read returns and how long it waited.
  *
  * The model is the kernel's buffer queue (videobuf2) with the timing of a UVC
  * camera:
@@ -80,8 +80,8 @@ static struct {
   int64_t  ioctl_calls, qbuf_failed;
 } S;
 
-/* Read by the simulated build of src/camera.c: the next copy into a buffer
- * raises. */
+/* Read by the simulated build of the core (src/core/gpu_camera_core.c, which
+ * src/camera.c takes in then): the next copy into a buffer raises. */
 int sim_fail_next_copy;
 
 static void sim_reset(void) {
@@ -155,7 +155,7 @@ static void sim_advance(int64_t t) {
   if (t > S.now_us) S.now_us = t;
 }
 
-/* ---- what src/v4l2_capture.c calls ---- */
+/* ---- what src/core/v4l2_capture.c calls ---- */
 
 int sim_open(const char *path, int flags, ...) { (void)path; (void)flags; return 3; }
 int sim_close(int fd) { (void)fd; return 0; }
