@@ -48,6 +48,7 @@
 #define gpu_cam_now              sim_gpu_cam_now
 #define gpu_cam_check_size       sim_gpu_cam_check_size
 #define gpu_cam_check_frame      sim_gpu_cam_check_frame
+#define gpu_cam_check_times      sim_gpu_cam_check_times
 #define gpu_cam_open             sim_gpu_cam_open
 #define gpu_cam_open_file        sim_gpu_cam_open_file
 #define gpu_cam_check_open       sim_gpu_cam_check_open
@@ -161,10 +162,7 @@ static mrb_value camera_s_open_file(mrb_state *mrb, mrb_value klass) {
 
   mrb_bool fps_given   = !mrb_undef_p(kw_values[0]) && !mrb_nil_p(kw_values[0]);
   mrb_bool start_given = !mrb_undef_p(kw_values[1]) && !mrb_nil_p(kw_values[1]);
-  if (start_given && !fps_given) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR,
-              "GPU::Camera.open_file: start: is the time of the first frame, and needs fps: for the frames after it");
-  }
+  if (gpu_cam_check_times(fps_given, start_given) != 0) gpu_mrb_raise_last(mrb);
   double fps = 0.0, start = 0.0;
   if (fps_given) {
     fps   = (double)mrb_as_float(mrb, kw_values[0]);

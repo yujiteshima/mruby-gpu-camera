@@ -32,9 +32,9 @@
  *  - Everything runs on one thread.
  *
  * What a binding does on its own: reading Ruby values (an Integer from a
- * Float, the keywords fps: and start:, and that start: needs fps:), wrapping
- * a frame in GPU::UInt8 (a class of mruby-gpu-narray), nil at the end of a
- * file, and the Symbols of timestamp_source.
+ * Float, the keywords fps: and start:), wrapping a frame in GPU::UInt8 (a
+ * class of mruby-gpu-narray), nil at the end of a file, and the Symbols of
+ * timestamp_source.
  *
  * This file includes "gpu_core.h", a copy of the runtime's src/core/gpu_core.h
  * kept next to it, because spin gives a package's C no path to another
@@ -84,16 +84,21 @@ double gpu_cam_now(void);
  * overflow, and no camera is near it. */
 #define GPU_CAM_MAX_EXTENT 16384
 
-/* The checks that the open functions make first, for a binding that reads
- * other arguments between them (the binding for mruby converts fps: and
- * start: after these, as it always has). 0, or -1 with GPU_CORE_ARGUMENT.
+/* The checks of the arguments of the open functions, for a binding that
+ * reads other arguments between them: GPU::Camera.open_file has always
+ * checked the size, the stride, and that start: comes with fps:, before it
+ * converts fps: and start: to Floats. 0, or -1 with GPU_CORE_ARGUMENT. The
+ * open functions check the size and the stride again.
  *
  * gpu_cam_check_size: YUYV frames of width x height, the width even, 2 to
  *   GPU_CAM_MAX_EXTENT, the height 1 to GPU_CAM_MAX_EXTENT.
  * gpu_cam_check_frame: the same, then the stride of a recording: the bytes
- *   from one row to the next, 2 * width to 4 * GPU_CAM_MAX_EXTENT. */
+ *   from one row to the next, 2 * width to 4 * GPU_CAM_MAX_EXTENT.
+ * gpu_cam_check_times: a time for the first frame (start_given not 0) needs
+ *   a frame rate (fps_given not 0) for the frames after it. */
 long gpu_cam_check_size(int64_t width, int64_t height);
 long gpu_cam_check_frame(int64_t width, int64_t height, int64_t stride);
+long gpu_cam_check_times(long fps_given, long start_given);
 
 typedef struct gpu_cam gpu_cam;
 

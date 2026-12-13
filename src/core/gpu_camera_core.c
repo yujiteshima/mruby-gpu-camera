@@ -128,6 +128,15 @@ long gpu_cam_check_frame(int64_t width, int64_t height, int64_t stride) {
   return 0;
 }
 
+long gpu_cam_check_times(long fps_given, long start_given) {
+  if (start_given && !fps_given) {
+    return gpu_core_fail(GPU_CORE_ARGUMENT,
+                         "GPU::Camera.open_file: start: is the time of the first frame, "
+                         "and needs fps: for the frames after it");
+  }
+  return 0;
+}
+
 /* Close the device or the file, and free the frame of a file. */
 static void camera_shutdown(gpu_cam *cam) {
 #ifdef CAMERA_HAS_V4L2
