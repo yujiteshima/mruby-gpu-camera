@@ -94,6 +94,7 @@ TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 [4, 8]
 TypeError: uninitialized Recording (expected GPU::Camera)
 new: NoMethodError

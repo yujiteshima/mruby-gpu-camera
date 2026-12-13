@@ -49,6 +49,8 @@ module GPU
     ffi_func :gpu_cam_check_size,  [:int64, :int64], :long
     ffi_func :gpu_cam_check_frame, [:int64, :int64, :int64], :long
     ffi_func :gpu_cam_check_times, [:long, :long], :long
+    ffi_func :gpu_cam_check_timeline, [:double, :double], :long
+    ffi_func :gpu_cam_check_device, [:str, :int64, :int64], :long
     ffi_func :gpu_cam_open,        [:str, :int64, :int64], :ptr
     ffi_func :gpu_cam_open_file,   [:str, :int64, :int64, :int64, :long, :double, :double], :ptr
 
@@ -98,7 +100,7 @@ module GPU
       Camera.wrap(self, GPU::CamNative.gpu_cam_open(dev, w, h))
     end
 
-    # GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: 0.0):
+    # GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: nil):
     # a file of raw YUYV frames, frame after frame with no header. A row starts
     # every `stride` bytes. With fps, frame n has the timestamp start + n / fps.
     #

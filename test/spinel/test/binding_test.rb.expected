@@ -22,6 +22,13 @@ ArgumentError: a stride of 8 bytes: a row of 8 pixels needs 16..65536
 ArgumentError: GPU::Camera.open_file: fps: 0: a frame rate must be 0.001 to 1e+06 frames a second
 ArgumentError: GPU::Camera.open_file: start: 1e+10: the time of the first frame must be within 1e+09 seconds of zero
 GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_binding.yuyv: 128 bytes is not a whole number of 16x16 YUYV frames (512 bytes each)
+== the checks that the open functions make before they open anything
+0
+ArgumentError: GPU::Camera.open_file: fps: 0: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: start: 2e+09: the time of the first frame must be within 1e+09 seconds of zero
+ArgumentError: a frame of 63x48: YUYV needs an even width
+ArgumentError: a frame of 64x16385: the width must be 2..16384 and the height 1..16384
+true
 == an object takes one camera, and a copy has none
 TypeError: GPU::Camera already has a camera
 8

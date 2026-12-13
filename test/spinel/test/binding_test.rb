@@ -79,6 +79,15 @@ puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(p
 puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(path, 8, 4, 16, 1, 30.0, 1.0e10)) }
 puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(path, 16, 16, 32, 0, 0.0, 0.0)) }
 
+puts "== the checks that the open functions make before they open anything"
+puts GPU::CamNative.gpu_cam_check_timeline(30.0, 2.5)
+puts error_of { GPU.raise_last if GPU::CamNative.gpu_cam_check_timeline(0.0, 0.0) != 0 }
+puts error_of { GPU.raise_last if GPU::CamNative.gpu_cam_check_timeline(30.0, 2.0e9) != 0 }
+puts error_of { GPU.raise_last if GPU::CamNative.gpu_cam_check_device("/dev/no-such-camera", 63, 48) != 0 }
+puts error_of { GPU.raise_last if GPU::CamNative.gpu_cam_check_device("/dev/no-such-camera", 64, 16385) != 0 }
+# A good size passes where devices can be opened (V4L2), and fails elsewhere.
+puts (GPU::CamNative.gpu_cam_check_device("/dev/no-such-camera", 64, 48) == 0) == GPU::Camera.v4l2?
+
 puts "== an object takes one camera, and a copy has none"
 puts error_of { cam.adopt(handle) }
 puts cam.width

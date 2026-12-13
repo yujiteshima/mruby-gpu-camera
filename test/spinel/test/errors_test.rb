@@ -172,6 +172,7 @@ raises { cam.clone.close }
 raises { cam.clone.closed? }
 raises { GPU::Camera.allocate.timestamp }
 raises { GPU::Camera.allocate.rewind }
+raises { GPU::Camera.allocate.timestamp_source }
 check { puts(cam.read_gray.shape.inspect) }
 class Recording < GPU::Camera; end
 raises { Recording.open_file(path, 8, 4).dup.height }
