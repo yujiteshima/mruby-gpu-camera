@@ -117,6 +117,12 @@ raises { GPU::Camera.open_file(path, 8, 4, fps: 0, start: 1.0e10) }
 raises { GPU::Camera.open_file(missing, 8, 4, fps: 30, start: 1.0e10) }
 raises { GPU::Camera.open_file(missing, 7, 4) }
 
+puts "== too many arguments"
+# The other arguments are good: mruby 3.4.0 converts them before it counts
+# them, and 4.0.0 counts them first (README.md in test/spinel).
+raises { GPU::Camera.open_file(path, 8, 4, 16, 1) }
+raises { GPU::Camera.open_file(path, 8, 4, 16, 1, 2, fps: 30) }
+
 puts "== the file"
 raises { GPU::Camera.open_file(missing, 8, 4) }
 raises { GPU::Camera.open_file(".", 8, 4) }

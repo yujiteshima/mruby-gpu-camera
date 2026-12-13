@@ -188,6 +188,7 @@ What each form has:
 |---|---|---|
 | `GPU::Camera.open`, `.open_file`, `.v4l2?`, `.now`, and every method of [API](#api) | Yes | Yes: the same results, errors and messages |
 | `GPU::Camera.new` | NoMethodError: "undefined method 'new' for Class" | NoMethodError: "private method 'new' called for class GPU::Camera" |
+| Too few arguments, or an unknown keyword | ArgumentError: "wrong number of arguments (given 2, expected 3..4)", "unknown keyword: frames" | ArgumentError, from Spinel itself: "wrong number of arguments (given 2, expected 3+)", "unknown keyword: :frames" |
 | A camera that the core opened | | `GPU::Camera.wrap(klass, handle)`, `#adopt`, and the core's functions in `GPU::CamNative` |
 
 `open` and `open_file` make the object without `new` in both forms, as the binding for mruby always has, so a subclass's own `initialize` runs in neither: a subclass of `GPU::Camera` gets its objects from `open` and `open_file`, as in mruby. An object from `dup`, `clone` or `allocate` has no camera in either form, and raises TypeError at its first use.

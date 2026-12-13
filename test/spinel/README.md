@@ -140,6 +140,12 @@ Git ignores `bin/`, `build/` and `.cache/` here. Never commit a pack.
   `check { puts(x.inspect) }`, and a block that must raise goes to `raises`,
   which drops its value. This is Spinel's (at `SPINEL_COMMIT`), not the
   binding's.
+- Give a call too many arguments only when the others are good. mruby 3.4.0
+  converts the arguments before it counts them, so a bad path among too many
+  arguments raises its TypeError there; mruby 4.0.0 and the binding for
+  Spinel count first. Too few arguments, and an unknown keyword, are refused
+  by each form itself, before the binding runs, with its own message
+  (README.md, "The Spinel form"): no program has them.
 - A String literal is frozen in Spinel. A program that builds the bytes of a
   recording starts from `String.new`.
 - `GPU::CamNative` is spelled out. Spinel does not follow a constant that

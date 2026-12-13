@@ -60,6 +60,9 @@ TypeError: String cannot be converted to Float
 ArgumentError: GPU::Camera.open_file: fps: 0: a frame rate must be 0.001 to 1e+06 frames a second
 ArgumentError: GPU::Camera.open_file: start: 1e+10: the time of the first frame must be within 1e+09 seconds of zero
 ArgumentError: a frame of 7x4: YUYV needs an even width
+== too many arguments
+ArgumentError: wrong number of arguments (given 5, expected 3..4)
+ArgumentError: wrong number of arguments (given 6, expected 3..4)
 == the file
 GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_missing.yuyv: No such file or directory
 GPU::Camera::Error: GPU::Camera.open_file: .: not a regular file
