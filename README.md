@@ -142,10 +142,11 @@ The other way would be to upload the whole YUYV frame and take Y out in a comput
 
 ## The core
 
-The C of this gem is in two parts, as in mruby-gpu-runtime and mruby-gpu-narray, so that a second form of the gem, for Spinel (mruby-gpu-runtime's [docs/spinel.md](https://github.com/yujiteshima/mruby-gpu-runtime/blob/main/docs/spinel.md)), can share the first:
+The C of this gem is in two parts, as in mruby-gpu-runtime and mruby-gpu-narray, so that the two forms of the gem, for mruby and for Spinel (mruby-gpu-runtime's [docs/spinel.md](https://github.com/yujiteshima/mruby-gpu-runtime/blob/main/docs/spinel.md)), share the first:
 
 - **The core**, `src/core/`, with the header [`src/core/gpu_camera_core.h`](src/core/gpu_camera_core.h): opening a device or a file of recorded frames, reading a frame's luma into a new buffer of the runtime's core (`uint8`, of shape `[height, width]`), the timestamps, `rewind` and `close`, with every check and message about a device, a file, a size or a time. The capture code (`v4l2_capture.c`), the clock (`frame_time.c`) and the copy of the luma (`yuyv_luma.h`) are part of it. It includes no mruby header, and works on the runtime's core: `src/core/` keeps a copy of the runtime's `gpu_core.h`, which CI compares with the runtime's. A function that fails returns `NULL` or `-1`, and leaves the reason in the runtime's last-error record. A failure of the camera itself is `GPU_CORE_CAMERA`, which the binding raises as `GPU::Camera::Error`. At the end of a file, `gpu_cam_read_gray` returns `NULL` with no failure, and `gpu_cam_at_end` tells the two apart.
 - **The binding for mruby**, `src/camera.c`: it reads the arguments and the keywords `fps:` and `start:`, wraps a frame as a `GPU::UInt8` of mruby-gpu-narray, returns `nil` at the end of a file, and raises what the core reports, with the classes and messages that `GPU::Camera` has always raised.
+- **The binding for Spinel**, [`gpu_camera.rb`](gpu_camera.rb): the same, in Ruby, over the core's functions ([The Spinel form](#the-spinel-form)).
 
 `GPUCameraTest::SimCamera` of `test/capi` builds the binding and the core a second time, over the simulated driver, so the tests of reading from a device run the core's code.
 
@@ -164,6 +165,38 @@ end
 ```
 
 It needs the Vulkan loader and a Vulkan driver, as mruby-gpu-runtime does (`libvulkan-dev` on Debian and Raspberry Pi OS). V4L2 needs only the Linux headers that come with the C library. On another system the gem builds without the V4L2 code: `GPU::Camera.open` raises `GPU::Camera::Error`, and `GPU::Camera.open_file` works.
+
+## The Spinel form
+
+[Spinel](https://github.com/matz/spinel) compiles a Ruby program ahead of time into one executable. This repository is a spin package as well as an mrbgem: `spin.toml` makes it the package `gpu_camera`, and `require "gpu_camera"` loads [`gpu_camera.rb`](gpu_camera.rb), the binding for Spinel. It declares the core's functions with `ffi_func`, in `GPU::CamNative`, and defines `GPU::Camera` over them in Ruby, with the methods, the checks and the messages of the binding for mruby. spin compiles the core, `src/core/`, and never the binding for mruby. A frame is a `GPU::UInt8` of mruby-gpu-narray's package, `gpu_narray`, which brings mruby-gpu-runtime's, `gpu_runtime`. The design is mruby-gpu-runtime's [docs/spinel.md](https://github.com/yujiteshima/mruby-gpu-runtime/blob/main/docs/spinel.md).
+
+```toml
+# spin.toml of an application: mruby-gpu-narray and mruby-gpu-runtime come with it
+[dependencies]
+gpu_camera = { git = "https://github.com/yujiteshima/mruby-gpu-camera" }
+```
+
+```ruby
+require "gpu_camera"                     # the one line that mruby does not need
+cam = GPU::Camera.open_file("frames_640x480.yuyv", 640, 480, fps: 30)
+frame = cam.read_gray                    # GPU::UInt8, shape [480, 640]; nil after the last frame
+```
+
+What each form has:
+
+| | mruby | Spinel |
+|---|---|---|
+| `GPU::Camera.open`, `.open_file`, `.v4l2?`, `.now`, and every method of [API](#api) | Yes | Yes: the same results, errors and messages |
+| `GPU::Camera.new` | NoMethodError: "undefined method 'new' for Class" | NoMethodError: "private method 'new' called for class GPU::Camera" |
+| A camera that the core opened | | `GPU::Camera.wrap(klass, handle)`, `#adopt`, and the core's functions in `GPU::CamNative` |
+
+`open` and `open_file` make the object without `new` in both forms, as the binding for mruby always has, so a subclass's own `initialize` runs in neither: a subclass of `GPU::Camera` gets its objects from `open` and `open_file`, as in mruby. An object from `dup`, `clone` or `allocate` has no camera in either form, and raises TypeError at its first use.
+
+The two bindings give the same answers because the core decides everything but the Ruby objects: opening, reading, the times, and their checks and messages are the core's. What each binding does itself, reading Ruby's arguments in the same order and with the same messages, is written the same way in both.
+
+For the binding of another gem, `gpu_camera.rb` lists the rules. The one that matters most: a camera whose handle is passed to a core function is held in a local, in `self` or in an argument until the call returns. `gpu_cam_read_gray()` makes a buffer, so the runtime's core may start a GC inside it, and the GC must not free the camera that the call is reading.
+
+[`test/spinel/`](test/spinel/README.md) holds the programs that `spin test` runs, each with the output it must print. CI runs them on lavapipe, x86-64 and arm64, with Spinel built at a pinned commit (`SPINEL_COMMIT`), and once more with the runtime's stress switch, `GPU_CORE_GC_STRESS=1`. Three of the four use only what both forms have, and run under mruby too, with and without the switch, where they must print the same bytes.
 
 ## Tests
 

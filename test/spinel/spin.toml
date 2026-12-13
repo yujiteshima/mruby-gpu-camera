@@ -1,0 +1,6 @@
+[package]
+name = "gpu_camera_test"
+version = "0.1.0"
+
+[dependencies]
+gpu_camera = { path = "../.." }

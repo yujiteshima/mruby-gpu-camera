@@ -1,0 +1,63 @@
+== the system: what holds on every system
+true
+[Float, true, true]
+== a file of three frames of 8x4
+GPU::Camera
+[8, 4]
+false
+nil
+nil
+frame 0: GPU::UInt8 [4, 8]
+  [[0, 7, 14, 21, 28, 35, 42, 49], [13, 20, 27, 34, 41, 48, 55, 62], [26, 33, 40, 47, 54, 61, 68, 75], [39, 46, 53, 60, 67, 74, 81, 88]]
+frame 1: GPU::UInt8 [4, 8]
+  [[29, 36, 43, 50, 57, 64, 71, 78], [42, 49, 56, 63, 70, 77, 84, 91], [55, 62, 69, 76, 83, 90, 97, 104], [68, 75, 82, 89, 96, 103, 110, 117]]
+frame 2: GPU::UInt8 [4, 8]
+  [[58, 65, 72, 79, 86, 93, 100, 107], [71, 78, 85, 92, 99, 106, 113, 120], [84, 91, 98, 105, 112, 119, 126, 133], [97, 104, 111, 118, 125, 132, 139, 146]]
+the end:
+nil
+nil
+rewind:
+true
+[0, 7, 14, 21, 28, 35, 42, 49]
+== ten frames, as Example 1 reads them: at the end, rewind
+[1408, 2336, 3264, 1408, 2336, 3264, 1408, 2336, 3264, 1408]
+== a frame on the GPU, as Example 1 uses it
+GPU::SFloat
+[2, 4]
+[[56, 63, 70, 77], [69, 76, 83, 90]]
+[136, 150, 164, 178, 192, 206, 220, 234]
+== times: fps: 30, start: 2.5
+nil
+nil
+frame 0: 2500 ms, :fps
+frame 1: 2533 ms, :fps
+frame 2: 2567 ms, :fps
+the end, then rewind: the time of the last frame stays
+nil
+2567
+2567
+2500
+== fps: 25 alone
+40
+:fps
+== padded rows: 6x2, a row every 16 bytes
+[[0, 7, 14, 21, 28, 35], [13, 20, 27, 34, 41, 48]]
+== Example 1's frames: 640x480, cast and cropped as Example 1 crops them
+frame 0: [480, 640], checksum 274151173; crop [256, 256], checksum 58484294
+frame 1: [480, 640], checksum 274178386; crop [256, 256], checksum 58488467
+nil
+== close
+nil
+true
+[8, 4]
+GPU::Camera::Error: the camera is closed
+nil
+2500
+:fps
+== a class of one's own
+Recording
+true
+initialize did not run
+27
+GPU::UInt8
+done
