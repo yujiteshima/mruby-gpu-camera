@@ -1,7 +1,7 @@
 /* camera.c -- GPU::Camera, the binding for mruby: frames as GPU arrays.
  *
  *   GPU::Camera.open(device, width, height)     -> GPU::Camera   (V4L2, Linux)
- *   GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: 0.0)
+ *   GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: nil)
  *                                               -> GPU::Camera   (recorded YUYV)
  *   GPU::Camera.v4l2?                           -> true or false
  *   GPU::Camera.now                             -> Float: CLOCK_MONOTONIC, in seconds
@@ -49,6 +49,8 @@
 #define gpu_cam_check_size       sim_gpu_cam_check_size
 #define gpu_cam_check_frame      sim_gpu_cam_check_frame
 #define gpu_cam_check_times      sim_gpu_cam_check_times
+#define gpu_cam_check_timeline   sim_gpu_cam_check_timeline
+#define gpu_cam_check_device     sim_gpu_cam_check_device
 #define gpu_cam_open             sim_gpu_cam_open
 #define gpu_cam_open_file        sim_gpu_cam_open_file
 #define gpu_cam_check_open       sim_gpu_cam_check_open
@@ -102,7 +104,9 @@ static struct RClass *uint8_class(mrb_state *mrb) {
 
 /* A new camera object of `klass` that holds no camera yet. It is made before
  * the core opens one, so that nothing can raise between the core's return
- * and camera_set(), which would lose the open camera. */
+ * and camera_set(), which would lose the open camera. What the core refuses
+ * before it opens anything is refused before this, so that only an open
+ * that tried the device or the file leaves an object, as it always was. */
 static struct RData *camera_alloc(mrb_state *mrb, mrb_value klass) {
   return mrb_data_object_alloc(mrb, mrb_class_ptr(klass), NULL, &camera_type);
 }
@@ -116,8 +120,8 @@ static mrb_value camera_set(mrb_state *mrb, struct RData *data, gpu_camera *cam)
 }
 
 /* The camera of `self`. An object that holds none was made for an open that
- * failed, and only ObjectSpace can reach it: it is refused as mruby refuses
- * an object made by allocate. */
+ * failed at the device or the file, and only ObjectSpace can reach it: it is
+ * refused as mruby refuses an object made by allocate. */
 static gpu_camera *camera_get(mrb_state *mrb, mrb_value self) {
   gpu_camera *cam = DATA_GET_PTR(mrb, self, &camera_type, gpu_camera);
   if (!cam) {
@@ -131,11 +135,12 @@ static mrb_value camera_s_open(mrb_state *mrb, mrb_value klass) {
   const char *dev;
   mrb_int width, height;
   mrb_get_args(mrb, "zii", &dev, &width, &height);
+  if (gpu_cam_check_device(dev, (int64_t)width, (int64_t)height) != 0) gpu_mrb_raise_last(mrb);
   struct RData *data = camera_alloc(mrb, klass);
   return camera_set(mrb, data, gpu_cam_open(dev, (int64_t)width, (int64_t)height));
 }
 
-/* ---- GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: 0.0) ----
+/* ---- GPU::Camera.open_file(path, width, height, stride = 2 * width, fps: nil, start: nil) ----
  *
  * The file is raw YUYV, frame after frame, with no header: what
  * `v4l2-ctl --stream-to=FILE` and `ffmpeg -f rawvideo -pix_fmt yuyv422` write.
@@ -147,7 +152,7 @@ static mrb_value camera_s_open(mrb_state *mrb, mrb_value klass) {
  * The limits on both are in frame_time.h.
  *
  * The arguments are checked in the order they always were: the size, the
- * stride, then the keywords, then the file. */
+ * stride, then the keywords, all before the object is made, then the file. */
 static mrb_value camera_s_open_file(mrb_state *mrb, mrb_value klass) {
   const char *path;
   mrb_int width, height, stride = 0;
@@ -167,6 +172,7 @@ static mrb_value camera_s_open_file(mrb_state *mrb, mrb_value klass) {
   if (fps_given) {
     fps   = (double)mrb_as_float(mrb, kw_values[0]);
     start = start_given ? (double)mrb_as_float(mrb, kw_values[1]) : 0.0;
+    if (gpu_cam_check_timeline(fps, start) != 0) gpu_mrb_raise_last(mrb);
   }
 
   struct RData *data = camera_alloc(mrb, klass);
