@@ -137,6 +137,33 @@ long gpu_cam_check_times(long fps_given, long start_given) {
   return 0;
 }
 
+/* The times of a recording with `fps` frames a second from `start`, into
+ * `timeline`. 0, or -1 with GPU_CORE_ARGUMENT. */
+static long timeline_set(camera_timeline *timeline, double fps, double start) {
+  char why[CAMERA_TIME_ERROR_SIZE];
+  if (camera_timeline_set(timeline, fps, start, why, sizeof(why)) < 0) {
+    return gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open_file: %s", why);
+  }
+  return 0;
+}
+
+long gpu_cam_check_timeline(double fps, double start) {
+  camera_timeline timeline = { 0, 0.0, 0.0 };
+  return timeline_set(&timeline, fps, start);
+}
+
+long gpu_cam_check_device(const char *device, int64_t width, int64_t height) {
+  if (!device) return gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open: no device");
+  if (gpu_cam_check_size(width, height) != 0) return -1;
+#ifndef CAMERA_HAS_V4L2
+  return gpu_core_fail(GPU_CORE_CAMERA,
+                       "GPU::Camera.open: %s: devices are read through V4L2, which this system does not have; "
+                       "GPU::Camera.open_file reads recorded frames", device);
+#else
+  return 0;
+#endif
+}
+
 /* Close the device or the file, and free the frame of a file. */
 static void camera_shutdown(gpu_camera *cam) {
 #ifdef CAMERA_HAS_V4L2
@@ -157,11 +184,7 @@ static gpu_camera *new_camera(const char *fn) {
 }
 
 gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height) {
-  if (!device) {
-    gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open: no device");
-    return NULL;
-  }
-  if (gpu_cam_check_size(width, height) != 0) return NULL;
+  if (gpu_cam_check_device(device, width, height) != 0) return NULL;
 
 #ifdef CAMERA_HAS_V4L2
   gpu_camera *cam = new_camera("GPU::Camera.open");
@@ -177,10 +200,7 @@ gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height) {
   cam->height = cam->v4l2.height;
   return cam;
 #else
-  gpu_core_fail(GPU_CORE_CAMERA,
-                "GPU::Camera.open: %s: devices are read through V4L2, which this system does not have; "
-                "GPU::Camera.open_file reads recorded frames", device);
-  return NULL;
+  return NULL;   /* not reached: gpu_cam_check_device() refused it */
 #endif
 }
 
@@ -204,13 +224,7 @@ gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, i
 
   /* The times, before anything is opened. */
   camera_timeline timeline = { 0, 0.0, 0.0 };
-  if (timed) {
-    char why[CAMERA_TIME_ERROR_SIZE];
-    if (camera_timeline_set(&timeline, fps, start, why, sizeof(why)) < 0) {
-      gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open_file: %s", why);
-      return NULL;
-    }
-  }
+  if (timed && timeline_set(&timeline, fps, start) != 0) return NULL;
 
   gpu_camera *cam = new_camera("GPU::Camera.open_file");
   if (!cam) return NULL;

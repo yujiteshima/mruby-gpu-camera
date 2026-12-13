@@ -16,11 +16,13 @@
  *    usable as a storage buffer. The caller owns it
  *    (gpu_core_buffer_release()).
  *  - A function that makes something returns it, or NULL. A function that
- *    does something else returns 0, or -1. The reason for a failure is in
- *    the runtime's last-error record (gpu_core_last_error_kind(),
- *    _message()), and the binding raises what it stands for: GPU_CORE_CAMERA
- *    is GPU::Camera::Error. The messages are the ones mruby-gpu-camera has
- *    always raised, so they name the Ruby method a mistake was made in.
+ *    does something else returns 0, or -1; gpu_cam_now() and
+ *    gpu_cam_timestamp(), which return a time, return NaN instead. The
+ *    reason for a failure is in the runtime's last-error record
+ *    (gpu_core_last_error_kind(), _message()), and the binding raises what
+ *    it stands for: GPU_CORE_CAMERA is GPU::Camera::Error. The messages are
+ *    the ones mruby-gpu-camera has always raised, so they name the Ruby
+ *    method a mistake was made in.
  *  - Arguments and results are integers, doubles, C strings and handles, so
  *    that Spinel's ffi_func can call every function here. Sizes are int64_t,
  *    as in gpu_core.h; kinds, statuses and flags are long.
@@ -85,20 +87,31 @@ double gpu_cam_now(void);
 #define GPU_CAM_MAX_EXTENT 16384
 
 /* The checks of the arguments of the open functions, for a binding that
- * reads other arguments between them: GPU::Camera.open_file has always
- * checked the size, the stride, and that start: comes with fps:, before it
- * converts fps: and start: to Floats. 0, or -1 with GPU_CORE_ARGUMENT. The
- * open functions check the size and the stride again.
+ * reads other arguments between them, or that makes the object for a camera
+ * before the core opens one. GPU::Camera.open_file has always checked the
+ * size, the stride, and that start: comes with fps:, before it converts fps:
+ * and start: to Floats; and GPU::Camera has always refused what these refuse
+ * before it made an object. 0, or -1 with the failure that the open function
+ * would report. The open functions make the same checks again.
  *
  * gpu_cam_check_size: YUYV frames of width x height, the width even, 2 to
- *   GPU_CAM_MAX_EXTENT, the height 1 to GPU_CAM_MAX_EXTENT.
+ *   GPU_CAM_MAX_EXTENT, the height 1 to GPU_CAM_MAX_EXTENT. GPU_CORE_ARGUMENT.
  * gpu_cam_check_frame: the same, then the stride of a recording: the bytes
  *   from one row to the next, 2 * width to 4 * GPU_CAM_MAX_EXTENT.
+ *   GPU_CORE_ARGUMENT.
  * gpu_cam_check_times: a time for the first frame (start_given not 0) needs
- *   a frame rate (fps_given not 0) for the frames after it. */
+ *   a frame rate (fps_given not 0) for the frames after it.
+ *   GPU_CORE_ARGUMENT.
+ * gpu_cam_check_timeline: the frame rate and the time of the first frame of
+ *   a timed recording, within the limits of frame_time.h. GPU_CORE_ARGUMENT.
+ * gpu_cam_check_device: what gpu_cam_open() refuses before it opens anything:
+ *   no device (GPU_CORE_ARGUMENT), the size (gpu_cam_check_size()), and a
+ *   system without V4L2 (GPU_CORE_CAMERA). */
 long gpu_cam_check_size(int64_t width, int64_t height);
 long gpu_cam_check_frame(int64_t width, int64_t height, int64_t stride);
 long gpu_cam_check_times(long fps_given, long start_given);
+long gpu_cam_check_timeline(double fps, double start);
+long gpu_cam_check_device(const char *device, int64_t width, int64_t height);
 
 typedef struct gpu_camera gpu_camera;
 
@@ -106,9 +119,9 @@ typedef struct gpu_camera gpu_camera;
  * frames of width x height, and start streaming. The driver may choose
  * another size: gpu_cam_width() and gpu_cam_height() say which.
  *
- * NULL on failure: GPU_CORE_ARGUMENT for a size gpu_cam_check_size()
- * refuses, GPU_CORE_CAMERA when the device cannot be opened or used, and
- * always on a system without V4L2 (gpu_cam_has_v4l2()). */
+ * NULL on failure: what gpu_cam_check_device() refuses (GPU_CORE_CAMERA
+ * always on a system without V4L2, gpu_cam_has_v4l2()), and
+ * GPU_CORE_CAMERA when the device cannot be opened or used. */
 gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height);
 
 /* Open the file `path` of raw YUYV frames of width x height, frame after
@@ -119,14 +132,15 @@ gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height);
  *
  * A recording carries no times. When `timed` is not 0, frame n has the
  * timestamp start + n / fps, and `fps` and `start` must be within the
- * limits of frame_time.h; when it is 0, the frames have none, and `fps` and
- * `start` are not read.
+ * limits of frame_time.h (gpu_cam_check_timeline()); when it is 0, the
+ * frames have none, and `fps` and `start` are not read.
  *
  * NULL on failure, with everything closed again: GPU_CORE_ARGUMENT for a
- * size or a stride gpu_cam_check_frame() refuses, for times outside the
- * limits, and for a recording whose last frame would be past the largest
- * time; GPU_CORE_CAMERA for a file that cannot be opened, that is not a
- * regular file, or whose length is not a whole number of frames. */
+ * size or a stride gpu_cam_check_frame() refuses, for times
+ * gpu_cam_check_timeline() refuses, and for a recording whose last frame
+ * would be past the largest time; GPU_CORE_CAMERA for a file that cannot be
+ * opened, that is not a regular file, or whose length is not a whole number
+ * of frames. */
 gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int64_t stride,
                               long timed, double fps, double start);
 
