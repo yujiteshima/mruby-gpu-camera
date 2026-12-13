@@ -140,6 +140,17 @@ The other way would be to upload the whole YUYV frame and take Y out in a comput
 
 `examples/bench_luma.rb` times both copies into mapped GPU buffers. For 640×480 on an Apple M6 (MoltenVK), the luma copy and the YUYV upload each take about 0.03 ms a frame; in a Linux virtual machine on the same Mac, on lavapipe, 0.023 ms and 0.041 ms. The Raspberry Pi 5 has not been measured yet.
 
+## The core
+
+The C of this gem is in two parts, as in mruby-gpu-runtime and mruby-gpu-narray, so that a second form of the gem, for Spinel (mruby-gpu-runtime's [docs/spinel.md](https://github.com/yujiteshima/mruby-gpu-runtime/blob/main/docs/spinel.md)), can share the first:
+
+- **The core**, `src/core/`, with the header [`src/core/gpu_camera_core.h`](src/core/gpu_camera_core.h): opening a device or a file of recorded frames, reading a frame's luma into a new buffer of the runtime's core (`uint8`, of shape `[height, width]`), the timestamps, `rewind` and `close`, with every check and message about a device, a file, a size or a time. The capture code (`v4l2_capture.c`), the clock (`frame_time.c`) and the copy of the luma (`yuyv_luma.h`) are part of it. It includes no mruby header, and works on the runtime's core: `src/core/` keeps a copy of the runtime's `gpu_core.h`, which CI compares with the runtime's. A function that fails returns `NULL` or `-1`, and leaves the reason in the runtime's last-error record. A failure of the camera itself is `GPU_CORE_CAMERA`, which the binding raises as `GPU::Camera::Error`. At the end of a file, `gpu_cam_read_gray` returns `NULL` with no failure, and `gpu_cam_at_end` tells the two apart.
+- **The binding for mruby**, `src/camera.c`: it reads the arguments and the keywords `fps:` and `start:`, wraps a frame as a `GPU::UInt8` of mruby-gpu-narray, returns `nil` at the end of a file, and raises what the core reports, with the classes and messages that `GPU::Camera` has always raised.
+
+`GPUCameraTest::SimCamera` of `test/capi` builds the binding and the core a second time, over the simulated driver, so the tests of reading from a device run the core's code.
+
+The CI builds the core alone, with gcc and clang, `-Wall -Werror` and no mruby include path (`Build the core alone` in mruby-gpu-runtime's docs/ci-template.md).
+
 ## Build
 
 Add the gem to your mruby build configuration. mruby fetches mruby-gpu-runtime and mruby-gpu-narray with it.
@@ -175,7 +186,7 @@ conf.gem '/path/to/mruby-gpu-camera'
 conf.gem '/path/to/mruby-gpu-camera/test/capi'
 ```
 
-CI runs them on mruby 3.4.0 and 4.0.0, on x64 and arm64, with Mesa lavapipe. [docs/raspberry-pi-check.md](docs/raspberry-pi-check.md) is the check with a real camera.
+CI runs them on mruby 3.4.0 and 4.0.0, on x64 and arm64, with Mesa lavapipe, and once more with `GPU_CORE_GC_STRESS=1`, which makes the runtime's core run a GC before every buffer it makes. [docs/raspberry-pi-check.md](docs/raspberry-pi-check.md) is the check with a real camera.
 
 ## Not yet
 

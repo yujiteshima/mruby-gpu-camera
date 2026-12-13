@@ -33,7 +33,7 @@ cd $W/mruby-gpu-camera
 M=$W/mruby/build/host/bin/mruby
 ```
 
-mruby fetches mruby-gpu-runtime and mruby-gpu-narray from their `main` branches. The build must end without an error, and without a warning from `src/camera.c` or `src/v4l2_capture.c`.
+mruby fetches mruby-gpu-runtime and mruby-gpu-narray from their `main` branches. The build must end without an error, and without a warning from `src/camera.c` or the files of `src/core/`.
 
 ## 3. The tests, without the camera
 

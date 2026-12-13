@@ -10,6 +10,16 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+/* This file computes times on the host, and both forms must get the same
+ * bits from the same code on every machine: no contraction into fused
+ * multiply-adds, which compilers may do by default where the target has
+ * them (rule 8 of mruby-gpu-runtime's docs/spinel.md). */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize ("fp-contract=off")
+#endif
+
 #include "frame_time.h"
 
 #include <errno.h>
