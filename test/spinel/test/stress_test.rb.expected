@@ -1,0 +1,19 @@
+== the switch is on
+yes
+== a camera that is held reads as always
+[0, 7, 14, 21, 28, 35, 42, 49]
+== a camera that nothing holds is refused
+true
+0
+GPU::Camera::Error: the camera was used after it was released
+-1
+GPU::Camera::Error: the camera was used after it was released
+1
+GPU::Camera::Error: the camera was used after it was released
+-1
+GPU::Camera::Error: the camera was used after it was released
+released twice: ignored
+== the camera that is held reads on
+[29, 36, 43, 50, 57, 64, 71, 78]
+nil
+done

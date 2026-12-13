@@ -31,6 +31,8 @@
  *  - gpu_cam_read_gray() creates a buffer, so the runtime's collect hook may
  *    run inside it. A binding keeps the object that holds the camera handle
  *    in a local variable, in `self` or in an argument until the call returns.
+ *    Under the runtime's stress switch, a binding that breaks this rule has
+ *    its camera refused every time (gpu_cam_release()).
  *  - Everything runs on one thread.
  *
  * What a binding does on its own: reading Ruby values (an Integer from a
@@ -146,10 +148,11 @@ gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, i
 
 /* ---- Reading ---- */
 
-/* 0 when the camera is open, else -1 with GPU_CORE_CAMERA ("the camera is
- * closed"): the check that gpu_cam_read_gray() and gpu_cam_rewind() make
- * first, for a binding that checks something of its own before it calls
- * either. */
+/* 0 when the camera is open, else -1 with GPU_CORE_CAMERA: "the camera is
+ * closed", or "the camera was used after it was released" for a handle that
+ * the stress switch kept (gpu_cam_release()). The check that
+ * gpu_cam_read_gray() and gpu_cam_rewind() make first, for a binding that
+ * checks something of its own before it calls either. */
 long gpu_cam_check_open(const gpu_camera *cam);
 
 /* The next frame's luma, in a new uint8 buffer of [height, width]. Starts
@@ -205,10 +208,19 @@ double gpu_cam_timestamp(const gpu_camera *cam);
  * what it knows can still be read. Safe to call twice. */
 void gpu_cam_close(gpu_camera *cam);
 
-/* 1 after gpu_cam_close(), else 0. */
+/* 1 after gpu_cam_close(), and for a handle that the stress switch kept;
+ * else 0. */
 long gpu_cam_closed(const gpu_camera *cam);
 
-/* Close the camera and free the handle. NULL is ignored. */
+/* Close the camera and free the handle. NULL is ignored.
+ *
+ * While the runtime's stress switch is on (gpu_core_memory() of
+ * GPU_CORE_MEMORY_GC_STRESS, in a started core), the handle is closed and
+ * kept instead, marked as released, as the runtime keeps the buffers it
+ * frees: a binding that uses it after this gets "the camera was used after
+ * it was released" from gpu_cam_check_open() and gpu_cam_read_gray(), never
+ * memory that was freed, and a second release of it is ignored. What is kept
+ * is freed by the first release after gpu_core_shutdown(). */
 void gpu_cam_release(gpu_camera *cam);
 
 #ifdef __cplusplus

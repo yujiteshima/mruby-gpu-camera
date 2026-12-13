@@ -10,6 +10,7 @@ Its output must equal its `test/*.rb.expected`, byte for byte.
 | `errors_test.rb` | Every error that the bindings raise, and those of the core that they pass on: class and message, in the order the checks come. Arguments read as mruby reads a String, an Integer and a Float; sizes, strides and times out of range; files that are missing, of the wrong length, or that shrink while open; closed cameras; objects without a camera (`dup`, `clone`, `allocate`) | Yes |
 | `memory_test.rb` | A camera's file, closed by `close` and by the finalizer of a camera that nothing holds; 600 cameras that nothing holds, and 3000 opens that fail, with every file closed after them; 2000 frames from one camera with a collection every 64 frames, each frame checked; a frame that outlives its camera | Yes |
 | `binding_test.rb` | What only the binding for Spinel has: `GPU::CamNative`, `GPU::Camera.wrap`, the finalizer that `#adopt` sets, and `#adopt` refusing an object that has a camera | No |
+| `stress_test.rb` | A binding that breaks the rule of the core: a camera whose object nothing holds while the core reads from its handle. Under the stress switch the core keeps a camera it released, and refuses that handle ("the camera was used after it was released") instead of reading freed memory. The program turns the switch on for itself before the core starts, so it prints the same with `GPU_CORE_GC_STRESS=1` and without | No |
 
 The programs need no camera. Each writes the recordings it reads, frames of
 8x4 and two of 640x480, into the directory it runs in, under a name that
@@ -40,7 +41,7 @@ Then, from this directory:
 ```sh
 export PATH=$HOME/spinel/bin:$PATH
 export XDG_CACHE_HOME=$PWD/.cache    # spin's caches, kept apart from other checkouts
-spin test                            # 4/4 passed
+spin test                            # 5/5 passed
 ```
 
 On macOS with Homebrew's Vulkan loader, add
@@ -69,7 +70,7 @@ core then also collects before every creation of a buffer, which every
 unreachable fails at once:
 
 ```sh
-GPU_CORE_GC_STRESS=1 spin test    # 4/4 passed
+GPU_CORE_GC_STRESS=1 spin test    # 5/5 passed
 ```
 
 `spin test` builds nothing again here (it says "cached"), but it runs every
@@ -113,6 +114,22 @@ cd ~/packs/frames_test && make && ./frames_test
 ```
 
 Git ignores `bin/`, `build/` and `.cache/` here. Never commit a pack.
+
+## Under AddressSanitizer
+
+A pack builds under AddressSanitizer with clang when `make` gets the pack's
+own `CFLAGS` and the sanitizer's, which the link takes too. Check the heap
+only: Spinel keeps values on its own stacks, and reads the byte before every
+String, a literal too, for a mark that heap Strings carry, so the checks of
+the stack and of globals stop it at once (`global-buffer-overflow` in
+`sp_str_has_hdr`).
+
+```sh
+cd ~/packs/frames_test && make CFLAGS="-O2 -g -ffp-contract=off -falign-functions=64 \
+  -falign-loops=64 -DSP_INT_OVERFLOW_MODE_RAISE -Ilib -Ilib/regexp -Ilib/regexp/shim \
+  -fsanitize=address -mllvm -asan-stack=0 -mllvm -asan-globals=0"
+./frames_test && GPU_CORE_GC_STRESS=1 ./frames_test
+```
 
 ## Rules for the programs
 
