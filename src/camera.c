@@ -74,7 +74,7 @@
 
 static void camera_free(mrb_state *mrb, void *p) {
   (void)mrb;
-  gpu_cam_release((gpu_cam *)p);   /* closes it first; NULL is ignored */
+  gpu_cam_release((gpu_camera *)p);   /* closes it first; NULL is ignored */
 }
 
 static const struct mrb_data_type camera_type = { "GPU::Camera", camera_free };
@@ -109,7 +109,7 @@ static struct RData *camera_alloc(mrb_state *mrb, mrb_value klass) {
 
 /* The object, holding the camera that the core opened, or the core's failure
  * raised. A failed open has closed everything already. */
-static mrb_value camera_set(mrb_state *mrb, struct RData *data, gpu_cam *cam) {
+static mrb_value camera_set(mrb_state *mrb, struct RData *data, gpu_camera *cam) {
   if (!cam) gpu_mrb_raise_last(mrb);
   data->data = cam;
   return mrb_obj_value(data);
@@ -118,8 +118,8 @@ static mrb_value camera_set(mrb_state *mrb, struct RData *data, gpu_cam *cam) {
 /* The camera of `self`. An object that holds none was made for an open that
  * failed, and only ObjectSpace can reach it: it is refused as mruby refuses
  * an object made by allocate. */
-static gpu_cam *camera_get(mrb_state *mrb, mrb_value self) {
-  gpu_cam *cam = DATA_GET_PTR(mrb, self, &camera_type, gpu_cam);
+static gpu_camera *camera_get(mrb_state *mrb, mrb_value self) {
+  gpu_camera *cam = DATA_GET_PTR(mrb, self, &camera_type, gpu_camera);
   if (!cam) {
     mrb_raisef(mrb, E_TYPE_ERROR, "uninitialized %t (expected %s)", self, camera_type.struct_name);
   }
@@ -198,7 +198,7 @@ static mrb_value camera_s_now(mrb_state *mrb, mrb_value klass) {
  * a frame is returned. A closed camera is refused before GPU::UInt8 is
  * looked at, as it always was. */
 static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
-  gpu_cam *cam = camera_get(mrb, self);
+  gpu_camera *cam = camera_get(mrb, self);
   if (gpu_cam_check_open(cam) != 0) gpu_mrb_raise_last(mrb);
   struct RClass *klass = uint8_class(mrb);
   gpu_mrb_collect_for(mrb);
@@ -217,7 +217,7 @@ static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
  * the first frame, and for a recording that was opened without fps. Like the
  * size, it is still known after close. */
 static mrb_value camera_timestamp(mrb_state *mrb, mrb_value self) {
-  gpu_cam *cam = camera_get(mrb, self);
+  gpu_camera *cam = camera_get(mrb, self);
   if (gpu_cam_timestamp_source(cam) == GPU_CAM_TIME_NONE) return mrb_nil_value();
   return mrb_float_value(mrb, (mrb_float)gpu_cam_timestamp(cam));
 }

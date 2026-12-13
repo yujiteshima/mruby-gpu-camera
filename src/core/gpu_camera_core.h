@@ -8,10 +8,10 @@
  * and it never raises. It follows the conventions of the runtime's
  * gpu_core.h:
  *
- *  - A camera is a gpu_cam handle. gpu_cam_open() and gpu_cam_open_file()
- *    make one, and gpu_cam_release() frees it. gpu_cam_close() stops it
- *    reading and keeps the handle, so its size and its last timestamp can
- *    still be read.
+ *  - A camera is a gpu_camera handle. gpu_cam_open() and
+ *    gpu_cam_open_file() make one, and gpu_cam_release() frees it.
+ *    gpu_cam_close() stops it reading and keeps the handle, so its size and
+ *    its last timestamp can still be read.
  *  - A frame is a new buffer of the runtime's core: uint8, [height, width],
  *    usable as a storage buffer. The caller owns it
  *    (gpu_core_buffer_release()).
@@ -100,7 +100,7 @@ long gpu_cam_check_size(int64_t width, int64_t height);
 long gpu_cam_check_frame(int64_t width, int64_t height, int64_t stride);
 long gpu_cam_check_times(long fps_given, long start_given);
 
-typedef struct gpu_cam gpu_cam;
+typedef struct gpu_camera gpu_camera;
 
 /* Open the V4L2 device `device` (such as "/dev/video0"), ask it for YUYV
  * frames of width x height, and start streaming. The driver may choose
@@ -109,7 +109,7 @@ typedef struct gpu_cam gpu_cam;
  * NULL on failure: GPU_CORE_ARGUMENT for a size gpu_cam_check_size()
  * refuses, GPU_CORE_CAMERA when the device cannot be opened or used, and
  * always on a system without V4L2 (gpu_cam_has_v4l2()). */
-gpu_cam *gpu_cam_open(const char *device, int64_t width, int64_t height);
+gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height);
 
 /* Open the file `path` of raw YUYV frames of width x height, frame after
  * frame with no header: what `v4l2-ctl --stream-to=FILE` and
@@ -127,8 +127,8 @@ gpu_cam *gpu_cam_open(const char *device, int64_t width, int64_t height);
  * limits, and for a recording whose last frame would be past the largest
  * time; GPU_CORE_CAMERA for a file that cannot be opened, that is not a
  * regular file, or whose length is not a whole number of frames. */
-gpu_cam *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int64_t stride,
-                           long timed, double fps, double start);
+gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int64_t stride,
+                              long timed, double fps, double start);
 
 /* ---- Reading ---- */
 
@@ -136,7 +136,7 @@ gpu_cam *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int6
  * closed"): the check that gpu_cam_read_gray() and gpu_cam_rewind() make
  * first, for a binding that checks something of its own before it calls
  * either. */
-long gpu_cam_check_open(const gpu_cam *cam);
+long gpu_cam_check_open(const gpu_camera *cam);
 
 /* The next frame's luma, in a new uint8 buffer of [height, width]. Starts
  * the runtime's core (gpu_core_start()) when it has not started.
@@ -152,22 +152,22 @@ long gpu_cam_check_open(const gpu_cam *cam);
  * A failure leaves the camera as it was: a file stays at the same frame, a
  * device has every buffer back, and the timestamp is still that of the last
  * frame returned. */
-gpu_core_buffer *gpu_cam_read_gray(gpu_cam *cam);
+gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam);
 
 /* 1 when the camera is an open file whose frames have all been read, so
  * that gpu_cam_read_gray() returns NULL without a failure; else 0. */
-long gpu_cam_at_end(const gpu_cam *cam);
+long gpu_cam_at_end(const gpu_camera *cam);
 
 /* Read the file from its first frame again. 0, or -1 with GPU_CORE_CAMERA
  * when the camera is closed or is a device. The timestamp does not change. */
-long gpu_cam_rewind(gpu_cam *cam);
+long gpu_cam_rewind(gpu_camera *cam);
 
 /* ---- What a camera knows, open or closed ---- */
 
 /* The size of the frames: the caller's for a file, the driver's choice for
  * a device. */
-int64_t gpu_cam_width(const gpu_cam *cam);
-int64_t gpu_cam_height(const gpu_cam *cam);
+int64_t gpu_cam_width(const gpu_camera *cam);
+int64_t gpu_cam_height(const gpu_camera *cam);
 
 /* Where the timestamp of the last frame returned comes from. */
 enum gpu_cam_time_source {
@@ -178,24 +178,24 @@ enum gpu_cam_time_source {
   GPU_CAM_TIME_FPS         /* a recording: start + n / fps */
 };
 
-long gpu_cam_timestamp_source(const gpu_cam *cam);
+long gpu_cam_timestamp_source(const gpu_camera *cam);
 
 /* When the frame that gpu_cam_read_gray() last returned was captured: seconds
  * on CLOCK_MONOTONIC for a device, start + n / fps for a recording. NaN while
  * the source is GPU_CAM_TIME_NONE. */
-double gpu_cam_timestamp(const gpu_cam *cam);
+double gpu_cam_timestamp(const gpu_camera *cam);
 
 /* ---- Closing ---- */
 
 /* Stop reading: close the device or the file. The handle stays valid, and
  * what it knows can still be read. Safe to call twice. */
-void gpu_cam_close(gpu_cam *cam);
+void gpu_cam_close(gpu_camera *cam);
 
 /* 1 after gpu_cam_close(), else 0. */
-long gpu_cam_closed(const gpu_cam *cam);
+long gpu_cam_closed(const gpu_camera *cam);
 
 /* Close the camera and free the handle. NULL is ignored. */
-void gpu_cam_release(gpu_cam *cam);
+void gpu_cam_release(gpu_camera *cam);
 
 #ifdef __cplusplus
 }

@@ -47,7 +47,7 @@ typedef enum camera_kind {
   CAMERA_FILE      /* a file of raw YUYV frames */
 } camera_kind;
 
-struct gpu_cam {
+struct gpu_camera {
   camera_kind kind;
   uint32_t    width;
   uint32_t    height;
@@ -138,7 +138,7 @@ long gpu_cam_check_times(long fps_given, long start_given) {
 }
 
 /* Close the device or the file, and free the frame of a file. */
-static void camera_shutdown(gpu_cam *cam) {
+static void camera_shutdown(gpu_camera *cam) {
 #ifdef CAMERA_HAS_V4L2
   /* Only a device: the struct of a file is zero, and its fd 0 is not ours. */
   if (cam->kind == CAMERA_DEVICE) camera_v4l2_close(&cam->v4l2);
@@ -150,13 +150,13 @@ static void camera_shutdown(gpu_cam *cam) {
   cam->kind = CAMERA_CLOSED;
 }
 
-static gpu_cam *new_camera(const char *fn) {
-  gpu_cam *cam = (gpu_cam *)calloc(1, sizeof(gpu_cam));
+static gpu_camera *new_camera(const char *fn) {
+  gpu_camera *cam = (gpu_camera *)calloc(1, sizeof(gpu_camera));
   if (!cam) gpu_core_fail(GPU_CORE_NO_MEMORY, "%s: no memory for a camera", fn);
   return cam;
 }
 
-gpu_cam *gpu_cam_open(const char *device, int64_t width, int64_t height) {
+gpu_camera *gpu_cam_open(const char *device, int64_t width, int64_t height) {
   if (!device) {
     gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open: no device");
     return NULL;
@@ -164,7 +164,7 @@ gpu_cam *gpu_cam_open(const char *device, int64_t width, int64_t height) {
   if (gpu_cam_check_size(width, height) != 0) return NULL;
 
 #ifdef CAMERA_HAS_V4L2
-  gpu_cam *cam = new_camera("GPU::Camera.open");
+  gpu_camera *cam = new_camera("GPU::Camera.open");
   if (!cam) return NULL;
   if (camera_v4l2_open(&cam->v4l2, device, (uint32_t)width, (uint32_t)height) < 0) {
     /* camera_v4l2_open() has closed everything. */
@@ -187,15 +187,15 @@ gpu_cam *gpu_cam_open(const char *device, int64_t width, int64_t height) {
 /* Fail for a file that cannot be read as frames, with everything closed
  * first, so that a program that tries many files does not run out of
  * descriptors. */
-static gpu_cam *open_file_failed(gpu_cam *cam, const char *path, const char *reason) {
+static gpu_camera *open_file_failed(gpu_camera *cam, const char *path, const char *reason) {
   camera_shutdown(cam);
   free(cam);
   gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera.open_file: %s: %s", path, reason);
   return NULL;
 }
 
-gpu_cam *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int64_t stride,
-                           long timed, double fps, double start) {
+gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int64_t stride,
+                              long timed, double fps, double start) {
   if (!path) {
     gpu_core_fail(GPU_CORE_ARGUMENT, "GPU::Camera.open_file: no path");
     return NULL;
@@ -212,7 +212,7 @@ gpu_cam *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int6
     }
   }
 
-  gpu_cam *cam = new_camera("GPU::Camera.open_file");
+  gpu_camera *cam = new_camera("GPU::Camera.open_file");
   if (!cam) return NULL;
   cam->fp = fopen(path, "rb");
   if (!cam->fp) {
@@ -265,19 +265,19 @@ gpu_cam *gpu_cam_open_file(const char *path, int64_t width, int64_t height, int6
 
 /* ---- Reading ---- */
 
-long gpu_cam_check_open(const gpu_cam *cam) {
+long gpu_cam_check_open(const gpu_camera *cam) {
   if (cam->kind == CAMERA_CLOSED) return gpu_core_fail(GPU_CORE_CAMERA, "the camera is closed");
   return 0;
 }
 
-long gpu_cam_at_end(const gpu_cam *cam) {
+long gpu_cam_at_end(const gpu_camera *cam) {
   return cam->kind == CAMERA_FILE && cam->next >= cam->frames;
 }
 
 /* Read frame `next` of a file into the scratch frame. It is read at its own
  * offset, and `next` moves only when the frame is returned, so a failure
  * after this does not use the frame up. 0 or -1. */
-static long read_file_frame(gpu_cam *cam) {
+static long read_file_frame(gpu_camera *cam) {
   size_t frame = cam->stride * cam->height;
   errno = 0;
   size_t n = 0;
@@ -314,7 +314,7 @@ static long luma_into(gpu_core_buffer *buf, const uint8_t *yuyv, size_t stride,
   return 0;
 }
 
-gpu_core_buffer *gpu_cam_read_gray(gpu_cam *cam) {
+gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
   if (gpu_cam_check_open(cam) != 0) return NULL;
   if (gpu_cam_at_end(cam)) return NULL;   /* the end of the file, which is no failure */
   if (gpu_core_start() != 0) return NULL;
@@ -376,7 +376,7 @@ gpu_core_buffer *gpu_cam_read_gray(gpu_cam *cam) {
 #endif
 }
 
-long gpu_cam_rewind(gpu_cam *cam) {
+long gpu_cam_rewind(gpu_camera *cam) {
   if (gpu_cam_check_open(cam) != 0) return -1;
   if (cam->kind != CAMERA_FILE) {
     return gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#rewind: only a file can be read again");
@@ -387,34 +387,34 @@ long gpu_cam_rewind(gpu_cam *cam) {
 
 /* ---- What a camera knows ---- */
 
-int64_t gpu_cam_width(const gpu_cam *cam) {
+int64_t gpu_cam_width(const gpu_camera *cam) {
   return (int64_t)cam->width;
 }
 
-int64_t gpu_cam_height(const gpu_cam *cam) {
+int64_t gpu_cam_height(const gpu_camera *cam) {
   return (int64_t)cam->height;
 }
 
-long gpu_cam_timestamp_source(const gpu_cam *cam) {
+long gpu_cam_timestamp_source(const gpu_camera *cam) {
   return cam->time_source;
 }
 
-double gpu_cam_timestamp(const gpu_cam *cam) {
+double gpu_cam_timestamp(const gpu_camera *cam) {
   if (cam->time_source == GPU_CAM_TIME_NONE) return (double)NAN;
   return cam->timestamp;
 }
 
 /* ---- Closing ---- */
 
-void gpu_cam_close(gpu_cam *cam) {
+void gpu_cam_close(gpu_camera *cam) {
   camera_shutdown(cam);
 }
 
-long gpu_cam_closed(const gpu_cam *cam) {
+long gpu_cam_closed(const gpu_camera *cam) {
   return cam->kind == CAMERA_CLOSED;
 }
 
-void gpu_cam_release(gpu_cam *cam) {
+void gpu_cam_release(gpu_camera *cam) {
   if (!cam) return;
   camera_shutdown(cam);
   free(cam);
