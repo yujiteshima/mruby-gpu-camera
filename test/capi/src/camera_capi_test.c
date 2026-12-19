@@ -135,7 +135,7 @@ void mrb_mruby_gpu_camera_capi_test_gem_init(mrb_state *mrb) {
   mrb_define_module_function(mrb, t, "bench", t_bench, MRB_ARGS_REQ(3));
 
   /* The simulated camera: sim_reset, sim_set, sim_pause, sim_unplug,
-   * sim_state, and the class GPUCameraTest::SimCamera. */
+   * sim_state, sim_qbuf_error, and the class GPUCameraTest::SimCamera. */
   sim_driver_init(mrb, t);
 }
 
