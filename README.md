@@ -197,7 +197,7 @@ The two bindings give the same answers because the core decides everything but t
 
 For the binding of another gem, `gpu_camera.rb` lists the rules. The one that matters most: a camera whose handle is passed to a core function is held in a local, in `self` or in an argument until the call returns. `gpu_cam_read_gray()` makes a buffer, so the runtime's core may start a GC inside it, and the GC must not free the camera that the call is reading. With `GPU_CORE_GC_STRESS=1` that GC runs before every buffer, and a camera released while the switch is on is kept, closed and marked, as the runtime keeps the buffers it frees: a binding that breaks the rule gets "the camera was used after it was released" at once (`test/spinel/test/stress_test.rb`), where it would otherwise read freed memory.
 
-[`test/spinel/`](test/spinel/README.md) holds the programs that `spin test` runs, each with the output it must print. CI runs them on lavapipe, x86-64 and arm64, with Spinel built at a pinned commit (`SPINEL_COMMIT`), and once more with the runtime's stress switch, `GPU_CORE_GC_STRESS=1`. Three of the four use only what both forms have, and run under mruby too, with and without the switch, where they must print the same bytes.
+[`test/spinel/`](test/spinel/README.md) holds the programs that `spin test` runs, each with the output it must print. CI runs them on lavapipe, x86-64 and arm64, with Spinel built at a pinned commit (`SPINEL_COMMIT`), and once more with the runtime's stress switch, `GPU_CORE_GC_STRESS=1`. Three of the five use only what both forms have, and run under mruby too, with and without the switch, where they must print the same bytes.
 
 ## Tests
 
@@ -222,11 +222,31 @@ conf.gem '/path/to/mruby-gpu-camera/test/capi'
 
 CI runs them on mruby 3.4.0 and 4.0.0, on x64 and arm64, with Mesa lavapipe, and once more with `GPU_CORE_GC_STRESS=1`, which makes the runtime's core run a GC before every buffer it makes. [docs/raspberry-pi-check.md](docs/raspberry-pi-check.md) is the check with a real camera.
 
-## Not yet
+## Supported cameras, devices, and known limits
 
+**Supported cameras:**
+
+- **Live devices:** Linux V4L2 devices delivering uncompressed YUYV (YUY2) over mmap buffers (such as USB/UVC cameras). Streaming from a real USB camera (steps 4–6 and 9 of [docs/raspberry-pi-check.md](docs/raspberry-pi-check.md), including Example 1 with a live camera) has not yet been run; live-capture behavior is tested against the simulated V4L2 driver in `test/capi/`.
+- **Recorded files:** headerless raw YUYV files via `GPU::Camera.open_file` (with optional row stride) on every platform.
+
+**Verified on:**
+
+- **Linux x86-64 and arm64** (Ubuntu 24.04) with Mesa lavapipe (CI): mruby 3.4.0 and 4.0.0 (`test/camera_test.rb`, including `test/capi`), `spin test`, core-alone builds (`gcc` and `clang`), and `GPU_CORE_GC_STRESS=1`.
+- **Raspberry Pi 5**, V3D 7.1.10.2 through Mesa's V3DV (without a camera): steps 2 and 3 of [docs/raspberry-pi-check.md](docs/raspberry-pi-check.md) ran with timestamps on 2026-12-13 (170 tests at that commit); `examples/bench_luma.rb` has not yet been measured on a Pi 5.
+- **macOS**, Apple M6 (MoltenVK), and a Linux VM on the same Mac (lavapipe): `examples/bench_luma.rb` measured above (`open_file` only on macOS).
+
+Not yet verified with a real USB camera, on NVIDIA Jetson, or on GTX 1080 Ti.
+
+**Known limits / not yet:**
+
+- Live device capture is Linux V4L2 only; other platforms build without V4L2 and support `open_file` only.
+- Single-threaded process-wide core state: everything runs on one thread (`src/core/gpu_camera_core.h`).
 - The real timestamps of a recording, kept in a file next to the frames
 - Colour: `read_gray` returns luma only
-- Formats other than YUYV (MJPEG, NV12), and Raspberry Pi camera modules
+- Formats other than YUYV (MJPEG, NV12, H.264), and Raspberry Pi camera modules (`libcamera`)
+- In a build with `MRB_USE_FLOAT32`, `Float` timestamps lose sub-millisecond precision (see [Timestamps](#timestamps))
+
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft `mruby/mgem-list` entry and release steps are in [docs/mgem-list.md](docs/mgem-list.md).
 
 ## License
 
