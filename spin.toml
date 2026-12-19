@@ -9,5 +9,4 @@ exclude = ["src/*.c"]        # the binding for mruby: spin never compiles it
 
 [dependencies]
 gpu_runtime = { git = "https://github.com/yujiteshima/mruby-gpu-runtime" }
-# The branch of mruby-gpu-narray#36, which adds its package, until it is merged.
-gpu_narray = { git = "https://github.com/yujiteshima/mruby-gpu-narray", ref = "yujiteshima/narray-spinel-mrbgpu-79" }
+gpu_narray = { git = "https://github.com/yujiteshima/mruby-gpu-narray" }
