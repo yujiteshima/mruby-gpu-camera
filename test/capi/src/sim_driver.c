@@ -39,6 +39,7 @@
 #define SIM_FIFO 4096
 #define SIM_NEVER INT64_MAX
 #define SIM_UPTIME_US INT64_C(864000123457)   /* the clock at sim_reset: ten days and 0.123457 s */
+#define SIM_QBUF_ERRNO EIO                    /* the errno of a QBUF that qbuf_fail_next makes fail */
 
 enum { BUF_USER, BUF_QUEUED, BUF_ACTIVE, BUF_DONE };
 
@@ -62,7 +63,7 @@ static struct {
   int      all_short;         /* every frame has half its bytes */
   int64_t  stall_after;       /* no frame starts after this one */
   int      unplugged;         /* every queued buffer comes straight back as ERROR */
-  int      qbuf_fail_next;    /* this many QBUF calls fail with EIO */
+  int      qbuf_fail_next;    /* this many QBUF calls fail with SIM_QBUF_ERRNO */
   int      eintr_polls;       /* this many poll calls are interrupted */
   int64_t  ioctl_limit;       /* after this many calls every ioctl fails, so that a loop
                                * without end fails a test and does not hang it */
@@ -245,7 +246,7 @@ int sim_ioctl(int fd, unsigned long request, void *arg) {
     struct v4l2_buffer *b = arg;
     int i = (int)b->index;
     if (i >= S.nbuf || S.state[i] != BUF_USER) { errno = EINVAL; return -1; }
-    if (S.qbuf_fail_next > 0) { S.qbuf_fail_next--; S.qbuf_failed++; errno = EIO; return -1; }
+    if (S.qbuf_fail_next > 0) { S.qbuf_fail_next--; S.qbuf_failed++; errno = SIM_QBUF_ERRNO; return -1; }
     if (S.unplugged && S.streaming) {
       /* uvcvideo, once the camera is gone: the buffer is handed straight back. */
       return_as_error(i);
@@ -377,6 +378,15 @@ static mrb_value t_sim_state(mrb_state *mrb, mrb_value self) {
   return h;
 }
 
+/* GPUCameraTest.sim_qbuf_error -> String: strerror() of the errno that a
+ * QBUF made to fail sets, in the words of this platform's libc. For EIO,
+ * glibc and macOS write "Input/output error" and Android's bionic writes
+ * "I/O error". The camera passes the libc's words on as they are, so a test
+ * compares its message with this. */
+static mrb_value t_sim_qbuf_error(mrb_state *mrb, mrb_value self) {
+  return mrb_str_new_cstr(mrb, strerror(SIM_QBUF_ERRNO));
+}
+
 void sim_camera_class_init(mrb_state *mrb);   /* sim_camera.c: GPUCameraTest::SimCamera */
 
 void sim_driver_init(mrb_state *mrb, struct RClass *t) {
@@ -386,5 +396,6 @@ void sim_driver_init(mrb_state *mrb, struct RClass *t) {
   mrb_define_module_function(mrb, t, "sim_pause",  t_sim_pause,  MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, t, "sim_unplug", t_sim_unplug, MRB_ARGS_NONE());
   mrb_define_module_function(mrb, t, "sim_state",  t_sim_state,  MRB_ARGS_NONE());
+  mrb_define_module_function(mrb, t, "sim_qbuf_error", t_sim_qbuf_error, MRB_ARGS_NONE());
   sim_camera_class_init(mrb);
 }

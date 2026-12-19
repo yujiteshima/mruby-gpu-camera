@@ -916,7 +916,10 @@ if T
     sim_read(cam)
     T.sim_pause(2 * PERIOD)
     T.sim_set("qbuf_fail_next", 1)
-    assert_raise("sim: a QBUF that fails is reported, with its errno", GPU::Camera::Error, "VIDIOC_QBUF", "Input/output error") { cam.read_gray }
+    # The errno in the libc's words, which differ: Android's bionic writes
+    # EIO as "I/O error", where glibc and macOS write "Input/output error".
+    assert_raise("sim: a QBUF that fails is reported, with its errno", GPU::Camera::Error,
+                 "VIDIOC_QBUF: #{T.sim_qbuf_error}") { cam.read_gray }
     assert_equal("sim: once", 1, T.sim_state[:qbuf_failed])
     T.sim_pause(2 * PERIOD)
     _, _, age, = sim_read(cam)
