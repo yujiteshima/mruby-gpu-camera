@@ -1,7 +1,7 @@
 /* v4l2_capture.h -- YUYV frames from a V4L2 device, through mmap buffers.
  *
- * Linux only: v4l2_capture.c is empty elsewhere, and camera.c does not call
- * these functions there. Nothing here knows about mruby or the GPU.
+ * Linux only: v4l2_capture.c is empty elsewhere, and gpu_camera_core.c does
+ * not call these functions there. Nothing here knows about mruby or the GPU.
  *
  * Moved from mruby-gpu (src/v4l2_capture.c). What changed: the dequeued
  * buffer is remembered per camera and not in a global, a failure is described
