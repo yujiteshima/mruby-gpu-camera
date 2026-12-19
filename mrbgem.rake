@@ -28,6 +28,13 @@ MRuby::Gem::Specification.new('mruby-gpu-camera') do |spec|
   end
   spec.export_include_paths << File.join(dir, 'src/core')
 
+  # The tests are what mruby reads by default, test/**/*.rb, but for
+  # test/spinel/: the programs that `spin test` runs on the binding for
+  # Spinel (test/spinel/README.md), and spin's caches beside them.
+  spec.test_rbfiles = Dir.glob(File.join(dir, 'test/**/*.rb')).reject do |f|
+    f.start_with?(File.join(dir, 'test/spinel/'))
+  end.sort
+
   # No library of its own: V4L2 is part of the Linux kernel's headers, and the
   # Vulkan loader comes with mruby-gpu-runtime. On another system the V4L2
   # code is left out (src/core/v4l2_capture.c), and only recorded frames can

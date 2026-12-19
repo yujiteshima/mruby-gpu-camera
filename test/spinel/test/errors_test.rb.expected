@@ -1,0 +1,110 @@
+== the path
+TypeError: nil cannot be converted to String
+TypeError: Integer cannot be converted to String
+TypeError: Symbol cannot be converted to String
+ArgumentError: string contains null byte
+== the size: read as mruby reads an Integer
+TypeError: String cannot be converted to Integer
+TypeError: nil cannot be converted to Integer
+TypeError: Symbol cannot be converted to Integer
+8
+RangeError: integer out of range
+RangeError: integer out of range
+RangeError: integer out of range
+RangeError: float NaN out of range
+RangeError: float Infinity out of range
+RangeError: float -Infinity out of range
+== the size: what YUYV allows
+ArgumentError: a frame of 0x4: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 1x4: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 7x4: YUYV needs an even width
+ArgumentError: a frame of 16386x4: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 8x0: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 8x-4: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 8x16385: the width must be 2..16384 and the height 1..16384
+ArgumentError: a frame of 7x0: the width must be 2..16384 and the height 1..16384
+== the stride
+TypeError: nil cannot be converted to Integer
+TypeError: String cannot be converted to Integer
+ArgumentError: a stride of 15 bytes: a row of 8 pixels needs 16..65536
+ArgumentError: a stride of 65537 bytes: a row of 8 pixels needs 16..65536
+4
+RangeError: integer out of range
+== the times
+ArgumentError: GPU::Camera.open_file: start: is the time of the first frame, and needs fps: for the frames after it
+ArgumentError: GPU::Camera.open_file: start: is the time of the first frame, and needs fps: for the frames after it
+nil
+TypeError: String cannot be converted to Float
+TypeError: Symbol cannot be converted to Float
+TypeError: true cannot be converted to Float
+TypeError: String cannot be converted to Float
+ArgumentError: GPU::Camera.open_file: fps: 0: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: fps: -30: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: fps: 0.0009: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: fps: 2e+06: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: fps: inf: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: fps: 1.84467e+19: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: start: 1e+10: the time of the first frame must be within 1e+09 seconds of zero
+ArgumentError: GPU::Camera.open_file: start: -inf: the time of the first frame must be within 1e+09 seconds of zero
+nil
+== which comes first
+TypeError: nil cannot be converted to String
+TypeError: String cannot be converted to Integer
+TypeError: String cannot be converted to Integer
+ArgumentError: a frame of 7x4: YUYV needs an even width
+ArgumentError: a stride of 2 bytes: a row of 8 pixels needs 16..65536
+ArgumentError: a stride of 2 bytes: a row of 8 pixels needs 16..65536
+ArgumentError: GPU::Camera.open_file: start: is the time of the first frame, and needs fps: for the frames after it
+TypeError: String cannot be converted to Float
+TypeError: String cannot be converted to Float
+ArgumentError: GPU::Camera.open_file: fps: 0: a frame rate must be 0.001 to 1e+06 frames a second
+ArgumentError: GPU::Camera.open_file: start: 1e+10: the time of the first frame must be within 1e+09 seconds of zero
+ArgumentError: a frame of 7x4: YUYV needs an even width
+== too many arguments
+ArgumentError: wrong number of arguments (given 5, expected 3..4)
+ArgumentError: wrong number of arguments (given 6, expected 3..4)
+== the file
+GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_missing.yuyv: No such file or directory
+GPU::Camera::Error: GPU::Camera.open_file: .: not a regular file
+GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_empty.yuyv: 0 bytes is not a whole number of 8x4 YUYV frames (64 bytes each)
+GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_short.yuyv: 50 bytes is not a whole number of 8x4 YUYV frames (64 bytes each)
+GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_errors.yuyv: 128 bytes is not a whole number of 16x16 YUYV frames (512 bytes each)
+GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_errors.yuyv: 128 bytes is not a whole number of 8x4 YUYV frames (96 bytes each)
+4
+nil
+== a file that shrinks while it is open
+GPU::Camera::Error: GPU::Camera#read_gray: the file ended after 0 of the 64 bytes of frame 0; it was 2 frames long when it was opened
+nil
+GPU::Camera::Error: GPU::Camera#read_gray: the file ended after 10 of the 64 bytes of frame 0; it was 2 frames long when it was opened
+it grows again: frame 0 was not used up
+[0, 7, 14, 21, 28, 35, 42, 49]
+0
+[29, 36, 43, 50, 57, 64, 71, 78]
+100
+nil
+== a closed camera
+GPU::Camera::Error: the camera is closed
+GPU::Camera::Error: the camera is closed
+nil
+[true, 8, 4]
+== objects without a camera
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+[4, 8]
+TypeError: uninitialized Recording (expected GPU::Camera)
+new: NoMethodError
+StandardError
+== devices: the arguments, which every system checks alike
+TypeError: nil cannot be converted to String
+TypeError: Integer cannot be converted to String
+ArgumentError: string contains null byte
+TypeError: String cannot be converted to Integer
+ArgumentError: a frame of 7x4: YUYV needs an even width
+ArgumentError: a frame of 8x0: the width must be 2..16384 and the height 1..16384
+a device that is not there: GPU::Camera::Error
+done

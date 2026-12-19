@@ -1,0 +1,20 @@
+== the file of a camera
+open: true
+after close: false
+a camera that nothing holds, after GC.start: false
+== 600 cameras that nothing holds, a collection every 50
+errors: 0
+every file closed: true
+== 3000 opens that fail
+failed: 3000
+every file closed: true
+== 2000 frames from one camera, a collection every 64 frames
+wrong frames: 0
+most frames alive, beyond those before: under 100: true
+== a frame outlives its camera
+[42, 49, 56, 63, 70, 77, 84, 91]
+[[55, 62, 69, 76]]
+== what is left
+frames alive, beyond those before: under 8: true
+every file closed: true
+done

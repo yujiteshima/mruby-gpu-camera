@@ -44,7 +44,8 @@ extern int sim_fail_next_copy;
 typedef enum camera_kind {
   CAMERA_CLOSED = 0,
   CAMERA_DEVICE,   /* a V4L2 device */
-  CAMERA_FILE      /* a file of raw YUYV frames */
+  CAMERA_FILE,     /* a file of raw YUYV frames */
+  CAMERA_RELEASED = 0x7e1ea5ed   /* released and kept, under the stress switch only (see below) */
 } camera_kind;
 
 struct gpu_camera {
@@ -164,8 +165,10 @@ long gpu_cam_check_device(const char *device, int64_t width, int64_t height) {
 #endif
 }
 
-/* Close the device or the file, and free the frame of a file. */
+/* Close the device or the file, and free the frame of a file. A camera that
+ * was released and kept stays as it is. */
 static void camera_shutdown(gpu_camera *cam) {
+  if (cam->kind == CAMERA_RELEASED) return;
 #ifdef CAMERA_HAS_V4L2
   /* Only a device: the struct of a file is zero, and its fd 0 is not ours. */
   if (cam->kind == CAMERA_DEVICE) camera_v4l2_close(&cam->v4l2);
@@ -280,8 +283,11 @@ gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, i
 /* ---- Reading ---- */
 
 long gpu_cam_check_open(const gpu_camera *cam) {
-  if (cam->kind == CAMERA_CLOSED) return gpu_core_fail(GPU_CORE_CAMERA, "the camera is closed");
-  return 0;
+  if (cam->kind == CAMERA_FILE || cam->kind == CAMERA_DEVICE) return 0;
+  if (cam->kind == CAMERA_RELEASED) {
+    return gpu_core_fail(GPU_CORE_CAMERA, "the camera was used after it was released");
+  }
+  return gpu_core_fail(GPU_CORE_CAMERA, "the camera is closed");
 }
 
 long gpu_cam_at_end(const gpu_camera *cam) {
@@ -354,6 +360,15 @@ gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
     return buf;
   }
 
+  /* Neither a file nor a device: a camera that the collection inside
+   * gpu_core_buffer_create() released, because its binding did not hold it
+   * (see "The cameras that the stress switch keeps"). */
+  if (cam->kind != CAMERA_DEVICE) {
+    gpu_core_buffer_release(buf);
+    gpu_cam_check_open(cam);   /* records why: closed, or released */
+    return NULL;
+  }
+
 #ifdef CAMERA_HAS_V4L2
   const uint8_t *yuyv;
   if (camera_v4l2_capture(&cam->v4l2, &yuyv) < 0) {
@@ -383,7 +398,7 @@ gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
   cam->time_source = cam->v4l2.frame_ts_driver ? GPU_CAM_TIME_DRIVER : GPU_CAM_TIME_HOST;
   return buf;
 #else
-  /* Not reached: without V4L2 a camera is a file or closed. */
+  /* Not reached: without V4L2 no camera is a device. */
   gpu_core_buffer_release(buf);
   gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#read_gray: not a file");
   return NULL;
@@ -425,11 +440,59 @@ void gpu_cam_close(gpu_camera *cam) {
 }
 
 long gpu_cam_closed(const gpu_camera *cam) {
-  return cam->kind == CAMERA_CLOSED;
+  return cam->kind == CAMERA_CLOSED || cam->kind == CAMERA_RELEASED;
+}
+
+/* ---- The cameras that the stress switch keeps ----
+ *
+ * A binding holds the object of a camera while the core uses its handle
+ * (gpu_camera_core.h): the collection that gpu_core_buffer_create() may run
+ * inside gpu_cam_read_gray() must not release that camera. The runtime's
+ * stress switch (GPU_CORE_GC_STRESS, gpu_core.h) runs that collection before
+ * every buffer, so a binding that breaks the rule has its camera released
+ * there every time. While the switch is on, gpu_cam_release() closes the
+ * camera, marks it CAMERA_RELEASED and keeps it, as the runtime keeps the
+ * structs of the buffers it frees: a handle used after its release is then
+ * refused by gpu_cam_check_open() and by gpu_cam_read_gray(), instead of
+ * reading memory that malloc may have given to something else. The cost is
+ * the struct of every camera released while the switch is on. They are
+ * freed by the first release after the runtime has shut down; those still
+ * kept at exit are held here. */
+static gpu_camera **kept_cameras;
+static size_t kept_len, kept_cap;
+
+static int stress_switch_on(void) {
+  return gpu_core_ready() && gpu_core_memory(GPU_CORE_MEMORY_GC_STRESS) == 1;
+}
+
+static void kept_cameras_free(void) {
+  for (size_t i = 0; i < kept_len; i++) free(kept_cameras[i]);
+  free(kept_cameras);
+  kept_cameras = NULL;
+  kept_len = kept_cap = 0;
 }
 
 void gpu_cam_release(gpu_camera *cam) {
   if (!cam) return;
+  if (cam->kind == CAMERA_RELEASED) return;   /* kept already: a second release */
   camera_shutdown(cam);
+  if (stress_switch_on()) {
+    if (kept_len == kept_cap) {
+      size_t cap = kept_cap ? kept_cap * 2 : 64;
+      gpu_camera **k = (gpu_camera **)realloc(kept_cameras, cap * sizeof(*k));
+      if (k) {
+        kept_cameras = k;
+        kept_cap = cap;
+      }
+    }
+    if (kept_len < kept_cap) {
+      cam->kind = CAMERA_RELEASED;
+      kept_cameras[kept_len++] = cam;
+      return;
+    }
+    /* No host memory to keep it: freed as without the switch. */
+  } else if (kept_len > 0) {
+    kept_cameras_free();   /* the runtime has shut down */
+  }
   free(cam);
 }

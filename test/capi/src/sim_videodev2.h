@@ -1,5 +1,5 @@
 /* sim_videodev2.h -- stands in for <linux/videodev2.h> when
- * src/v4l2_capture.c is built against the simulated driver (sim_driver.c).
+ * src/core/v4l2_capture.c is built against the simulated driver (sim_driver.c).
  *
  * It declares only what v4l2_capture.c uses. It is the last header that file
  * includes, so the redirects at the bottom apply to its code and not to the

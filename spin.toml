@@ -1,0 +1,13 @@
+# The spin package: the binding for Spinel (gpu_camera.rb) over the core.
+# The same repository is the mrbgem (mrbgem.rake). See mruby-gpu-runtime's
+# docs/spinel.md, section 2, and README.md, "The Spinel form".
+[package]
+name = "gpu_camera"
+version = "0.1.0"
+sources = ["src/core/*.c"]
+exclude = ["src/*.c"]        # the binding for mruby: spin never compiles it
+
+[dependencies]
+gpu_runtime = { git = "https://github.com/yujiteshima/mruby-gpu-runtime" }
+# The branch of mruby-gpu-narray#36, which adds its package, until it is merged.
+gpu_narray = { git = "https://github.com/yujiteshima/mruby-gpu-narray", ref = "yujiteshima/narray-spinel-mrbgpu-79" }

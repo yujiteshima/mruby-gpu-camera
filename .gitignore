@@ -16,3 +16,7 @@ Thumbs.db
 
 # Files that test/camera_test.rb writes, and deletes when it ends
 test/tmp_*.yuyv
+
+# Files that the programs of test/spinel/test write, where they run (the
+# repository's root under mruby, test/spinel/ under spin test), and delete
+tmp_spinel_*.yuyv
