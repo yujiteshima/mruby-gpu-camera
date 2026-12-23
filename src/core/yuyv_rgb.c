@@ -8,8 +8,9 @@
 
 /* The shader's push constants. */
 typedef struct {
-  uint32_t pixels;   /* of the frame */
-  uint32_t row;      /* invocations in one row of the dispatch */
+  uint32_t pixels;    /* of the frame */
+  uint32_t row;       /* invocations in one row of the dispatch */
+  uint32_t limited;   /* 0: the frame is in full range, 1: in limited range */
 } rgb_push;
 
 /* Held from one read to the next, so that the runtime keeps the pipeline and
@@ -32,7 +33,7 @@ long camera_rgb_prepare(void) {
 }
 
 long camera_rgb_dispatch(gpu_core_buffer *yuyv, gpu_core_buffer *rgb,
-                         uint32_t width, uint32_t height, int64_t max_groups) {
+                         uint32_t width, uint32_t height, uint32_t limited, int64_t max_groups) {
   /* At most 2^28 pixels (GPU_CAM_MAX_EXTENT squared). */
   const uint32_t pixels = width * height;
   const uint32_t groups = (pixels + PIXELS_PER_GROUP - 1) / PIXELS_PER_GROUP;
@@ -43,7 +44,7 @@ long camera_rgb_dispatch(gpu_core_buffer *yuyv, gpu_core_buffer *rgb,
   const uint32_t rows = (groups + most - 1) / most;
   const uint32_t columns = (groups + rows - 1) / rows;
 
-  const rgb_push push = { pixels, columns * GROUP_SIZE };
+  const rgb_push push = { pixels, columns * GROUP_SIZE, limited };
   gpu_core_buffer *buffers[2] = { yuyv, rgb };
   const gpu_core_dispatch_desc d = {
     .pipeline = rgb_pipe,

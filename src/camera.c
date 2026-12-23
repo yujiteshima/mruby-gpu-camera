@@ -6,7 +6,9 @@
  *   GPU::Camera.v4l2?                           -> true or false
  *   GPU::Camera.now                             -> Float: CLOCK_MONOTONIC, in seconds
  *   cam.read_gray  -> GPU::UInt8 of shape [height, width], or nil after the last frame of a file
- *   cam.read_rgb   -> GPU::UInt8 of shape [height, width, 3], or nil after the last frame of a file
+ *   cam.read_rgb(range: :full)
+ *                  -> GPU::UInt8 of shape [height, width, 3], or nil after the last frame of a file;
+ *                     range: is that of the frame's Y, U and V, :full or :limited
  *   cam.timestamp  -> Float: when the last frame returned was captured, on that clock; or nil
  *   cam.timestamp_source -> :driver, :host or :fps: where that time comes from; or nil
  *   cam.width, cam.height, cam.rewind, cam.close, cam.closed?
@@ -14,10 +16,10 @@
  * What a method does is the core's (src/core/, gpu_camera_core.h): opening a
  * device or a file, reading a frame's luma or its colors into a new buffer,
  * the times, and every check and message about a device, a file, a size or a
- * time. What is here needs mruby: reading the arguments and the keywords fps:
- * and start:, the class GPU::UInt8 that a frame is wrapped in, nil at the end
- * of a file, the Symbols of timestamp_source, and raising what the core
- * reports, with gpu_mrb_raise_last().
+ * time. What is here needs mruby: reading the arguments and the keywords fps:,
+ * start: and range:, the class GPU::UInt8 that a frame is wrapped in, nil at
+ * the end of a file, the Symbols of range: and timestamp_source, and raising
+ * what the core reports, with gpu_mrb_raise_last().
  *
  * read_gray and read_rgb make buffers in the core, and the runtime's core may
  * then run a GC to make room. gpu_mrb_collect_for() names the state it runs
@@ -59,6 +61,7 @@
 #define gpu_cam_check_open       sim_gpu_cam_check_open
 #define gpu_cam_read_gray        sim_gpu_cam_read_gray
 #define gpu_cam_read_rgb         sim_gpu_cam_read_rgb
+#define gpu_cam_read_rgb_range   sim_gpu_cam_read_rgb_range
 #define gpu_cam_at_end           sim_gpu_cam_at_end
 #define gpu_cam_rewind           sim_gpu_cam_rewind
 #define gpu_cam_width            sim_gpu_cam_width
@@ -201,19 +204,26 @@ static mrb_value camera_s_now(mrb_state *mrb, mrb_value klass) {
   return mrb_float_value(mrb, (mrb_float)seconds);
 }
 
-/* ---- cam.read_gray -> GPU::UInt8 [height, width], or nil ----
- * ---- cam.read_rgb  -> GPU::UInt8 [height, width, 3], or nil ----
+/* ---- cam.read_gray               -> GPU::UInt8 [height, width], or nil ----
+ * ---- cam.read_rgb(range: :full)  -> GPU::UInt8 [height, width, 3], or nil ----
  *
  * Whatever raises here leaves the source as it was: a file stays at the same
  * frame, and a device has every buffer back. The timestamp changes only when
- * a frame is returned. A closed camera is refused before GPU::UInt8 is
- * looked at, as it always was. `read` is the core's function. */
-static mrb_value camera_read(mrb_state *mrb, mrb_value self, gpu_core_buffer *(*read)(gpu_camera *)) {
+ * a frame is returned. */
+
+/* What both do before the core reads: the camera of `self`, and the class of
+ * its frame in `klass`. A closed camera is refused before GPU::UInt8 is
+ * looked at, as it always was. */
+static gpu_camera *before_read(mrb_state *mrb, mrb_value self, struct RClass **klass) {
   gpu_camera *cam = camera_get(mrb, self);
   if (gpu_cam_check_open(cam) != 0) gpu_mrb_raise_last(mrb);
-  struct RClass *klass = uint8_class(mrb);
+  *klass = uint8_class(mrb);
   gpu_mrb_collect_for(mrb);
-  gpu_core_buffer *buf = read(cam);
+  return cam;
+}
+
+/* And after it: the core's buffer as an array, or nil at the end of a file. */
+static mrb_value after_read(mrb_state *mrb, gpu_camera *cam, struct RClass *klass, gpu_core_buffer *buf) {
   if (!buf) {
     if (gpu_cam_at_end(cam)) return mrb_nil_value();
     gpu_mrb_raise_last(mrb);
@@ -222,11 +232,38 @@ static mrb_value camera_read(mrb_state *mrb, mrb_value self, gpu_core_buffer *(*
 }
 
 static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
-  return camera_read(mrb, self, gpu_cam_read_gray);
+  struct RClass *klass;
+  gpu_camera *cam = before_read(mrb, self, &klass);
+  return after_read(mrb, cam, klass, gpu_cam_read_gray(cam));
 }
 
+/* The keyword range: as the core's number, :full when it is not given. Only
+ * the two Symbols are taken; a String is a TypeError. */
+static long range_arg(mrb_state *mrb) {
+  mrb_sym kw_names[1] = { mrb_intern_lit(mrb, "range") };
+  mrb_value range;
+  const mrb_kwargs kwargs = { 1, 0, kw_names, &range, NULL };
+  mrb_get_args(mrb, ":", &kwargs);
+  if (mrb_undef_p(range)) return GPU_CAM_RANGE_FULL;
+  if (!mrb_symbol_p(range)) {
+    mrb_raisef(mrb, E_TYPE_ERROR,
+               "GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got %Y", range);
+  }
+  if (mrb_symbol(range) == mrb_intern_lit(mrb, "full")) return GPU_CAM_RANGE_FULL;
+  if (mrb_symbol(range) != mrb_intern_lit(mrb, "limited")) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR,
+               "GPU::Camera#read_rgb: range: must be :full or :limited, got %!v", range);
+  }
+  return GPU_CAM_RANGE_LIMITED;
+}
+
+/* The argument is read before the camera is looked at, so a wrong one raises
+ * on a closed camera and at the end of a file too, and uses no frame up. */
 static mrb_value camera_read_rgb(mrb_state *mrb, mrb_value self) {
-  return camera_read(mrb, self, gpu_cam_read_rgb);
+  long range = range_arg(mrb);
+  struct RClass *klass;
+  gpu_camera *cam = before_read(mrb, self, &klass);
+  return after_read(mrb, cam, klass, gpu_cam_read_rgb_range(cam, range));
 }
 
 /* ---- cam.timestamp -> Float, or nil ----
@@ -310,7 +347,7 @@ void mrb_mruby_gpu_camera_gem_init(mrb_state *mrb) {
   mrb_define_class_method(mrb, cam, "now",       camera_s_now,       MRB_ARGS_NONE());
 
   mrb_define_method(mrb, cam, "read_gray", camera_read_gray, MRB_ARGS_NONE());
-  mrb_define_method(mrb, cam, "read_rgb",  camera_read_rgb,  MRB_ARGS_NONE());
+  mrb_define_method(mrb, cam, "read_rgb",  camera_read_rgb,  MRB_ARGS_KEY(1, 0));
   mrb_define_method(mrb, cam, "timestamp", camera_timestamp, MRB_ARGS_NONE());
   mrb_define_method(mrb, cam, "timestamp_source", camera_timestamp_source, MRB_ARGS_NONE());
   mrb_define_method(mrb, cam, "width",     camera_width,     MRB_ARGS_NONE());

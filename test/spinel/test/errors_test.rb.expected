@@ -85,6 +85,32 @@ it grows again: frame 0 was not used up
 100
 nil
 nil
+== the range of read_rgb
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :wide
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :Limited
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :"16-235"
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got String
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got nil
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got true
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got Integer
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got Float
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got Array
+ArgumentError: wrong number of arguments (given 1, expected 0)
+none of them used a frame up, or changed the timestamp:
+0
+[0, 42, 160]
+100
+at the end of the file:
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :wide
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got String
+nil
+the range comes before the camera, closed or missing:
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :wide
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got String
+GPU::Camera::Error: the camera is closed
+ArgumentError: GPU::Camera#read_rgb: range: must be :full or :limited, got :wide
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
+TypeError: GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got nil
 == a closed camera
 GPU::Camera::Error: the camera is closed
 GPU::Camera::Error: the camera is closed

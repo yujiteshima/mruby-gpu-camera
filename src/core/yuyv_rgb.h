@@ -1,8 +1,8 @@
-/* yuyv_rgb.h -- turn YUYV into RGB on the GPU, for gpu_cam_read_rgb().
+/* yuyv_rgb.h -- turn YUYV into RGB on the GPU, for gpu_cam_read_rgb_range().
  *
  * The host only copies a frame's rows into a buffer; shader/yuyv_to_rgb.comp
- * does the arithmetic (BT.601 in full range, README.md, "Color") in one
- * dispatch, recorded in the runtime's batch like any other.
+ * does the arithmetic (BT.601 in full or in limited range, README.md,
+ * "Color") in one dispatch, recorded in the runtime's batch like any other.
  *
  * The functions are not static, and yuyv_rgb.c is compiled once: the
  * simulated camera of test/capi, which builds the rest of the core a second
@@ -32,18 +32,20 @@ camera_yuyv_rows(const uint8_t *src, size_t stride, uint8_t *dst, size_t width, 
   for (size_t y = 0; y < height; y++) memcpy(dst + y * row, src + y * stride, row);
 }
 
-/* Make the pipeline, or find it again. 0, or -1 with the runtime's failure.
- * The runtime's core has started. Call it before each conversion, and before
- * a device's frame is taken: the first call compiles the shader. */
+/* Make the pipeline, or find it again. It is one for both ranges. 0, or -1
+ * with the runtime's failure. The runtime's core has started. Call it before
+ * each conversion, and before a device's frame is taken: the first call
+ * compiles the shader. */
 long camera_rgb_prepare(void);
 
 /* Record the conversion of `yuyv`, 2 * width * height bytes from
  * camera_yuyv_rows(), into `rgb`, a uint8 buffer of [height, width, 3]. The
- * width is even. `max_groups` is the most workgroups in x: a frame that needs
+ * width is even. `limited` is 1 for a frame in limited range and 0 for one in
+ * full range. `max_groups` is the most workgroups in x: a frame that needs
  * more is dispatched in rows of them. 0, or -1 with the runtime's failure.
  * Both buffers may be released after it: the batch keeps them. */
 long camera_rgb_dispatch(gpu_core_buffer *yuyv, gpu_core_buffer *rgb,
-                         uint32_t width, uint32_t height, int64_t max_groups);
+                         uint32_t width, uint32_t height, uint32_t limited, int64_t max_groups);
 
 /* Give the pipeline back (gpu_cam_shutdown()). */
 void camera_rgb_release(void);

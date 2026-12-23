@@ -54,6 +54,7 @@ puts GPU::CamNative.gpu_cam_check_core
 puts GPU::CamNative::GPU_CAM_MAX_EXTENT
 puts [GPU::CamNative::GPU_CAM_TIME_NONE, GPU::CamNative::GPU_CAM_TIME_DRIVER,
       GPU::CamNative::GPU_CAM_TIME_HOST, GPU::CamNative::GPU_CAM_TIME_FPS].inspect
+puts [GPU::CamNative::GPU_CAM_RANGE_FULL, GPU::CamNative::GPU_CAM_RANGE_LIMITED].inspect
 
 puts "== read_rgb after a shutdown of the runtime's core, which takes the pipeline with it"
 # This comes before the program's first array, and releases its frame by hand:
@@ -92,11 +93,31 @@ puts GPU::CamNative.gpu_cam_read_rgb(handle).nil?
 puts GPU::CamNative.gpu_cam_at_end(handle)
 puts cam.read_rgb.inspect
 
+puts "== gpu_cam_read_rgb is gpu_cam_read_rgb_range in full range"
+cam.rewind
+full = GPU::NArray.wrap(GPU::UInt8, GPU::CamNative.gpu_cam_read_rgb(handle)).to_a
+cam.rewind
+puts GPU::NArray.wrap(GPU::UInt8, GPU::CamNative.gpu_cam_read_rgb_range(handle, GPU::CamNative::GPU_CAM_RANGE_FULL)).to_a == full
+puts GPU::NArray.wrap(GPU::UInt8, GPU::CamNative.gpu_cam_read_rgb_range(handle, GPU::CamNative::GPU_CAM_RANGE_LIMITED)).to_a[2].inspect
+puts (cam.timestamp * 1000).round
+
+puts "== a range that the core does not have is refused, and uses no frame up"
+cam.rewind
+puts GPU::CamNative.gpu_cam_read_rgb_range(handle, 2).nil?
+puts error_of { GPU.raise_last }
+puts GPU::CamNative.gpu_cam_read_rgb_range(handle, -1).nil?
+puts error_of { GPU.raise_last }
+puts GPU::CamNative.gpu_cam_at_end(handle)
+puts (cam.timestamp * 1000).round
+puts cam.read_gray.to_a[0].inspect
+
 puts "== the pipeline of read_rgb: given back by gpu_cam_shutdown, and made again by the next read"
 cam.rewind
 colors = cam.read_rgb.to_a[2].inspect
 puts colors
 held = GPU::Native.gpu_core_pipeline_count
+cam.read_rgb(range: :limited)
+puts "for the other range, #{GPU::Native.gpu_core_pipeline_count - held} more"
 GPU::CamNative.gpu_cam_shutdown
 puts held - GPU::Native.gpu_core_pipeline_count
 GPU::CamNative.gpu_cam_shutdown    # nothing is left to give back

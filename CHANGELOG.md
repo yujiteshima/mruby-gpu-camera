@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Color in limited range** ([#15](https://github.com/yujiteshima/mruby-gpu-camera/pull/15)):
+  - `cam.read_rgb(range: :limited)`, for mruby and for Spinel: BT.601 for frames in which Y is 16 for black and 235 for white, as most cameras give them. `range: :full` is the default, and gives the same bytes as `read_rgb` did before. Any other `range:` raises `ArgumentError`, or `TypeError` when it is not a Symbol, and uses no frame up.
+  - The same shader and the same single dispatch convert both ranges, in integers. The bytes are those of the exact formula, rounded to the nearest, for every Y, U and V.
+  - Core API 0.3: `gpu_cam_read_rgb_range` and `enum gpu_cam_color_range`.
 - **Color frames** ([#14](https://github.com/yujiteshima/mruby-gpu-camera/pull/14)):
   - `cam.read_rgb`, for mruby and for Spinel: the next frame as a `GPU::UInt8` of shape `[height, width, 3]` (red, green, blue), from devices and from files, with the timestamps, the errors and the end of file of `read_gray`.
   - The GPU converts the YUYV by BT.601 in full range (`shader/yuyv_to_rgb.comp`), in integers, without 8-bit storage. The dispatch waits in the deferred batch, labelled `yuyv_to_rgb`.

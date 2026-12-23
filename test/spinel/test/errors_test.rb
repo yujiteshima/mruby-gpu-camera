@@ -160,6 +160,36 @@ check { puts((cam.timestamp * 1000).round.inspect) }
 check { puts(cam.read_gray.inspect) }
 check { puts(cam.read_rgb.inspect) }
 
+puts "== the range of read_rgb"
+ranged = GPU::Camera.open_file(path, 8, 4, fps: 10)
+ranged.read_gray
+raises { ranged.read_rgb(range: :wide) }
+raises { ranged.read_rgb(range: :Limited) }
+raises { ranged.read_rgb(range: :"16-235") }
+raises { ranged.read_rgb(range: "limited") }
+raises { ranged.read_rgb(range: nil) }
+raises { ranged.read_rgb(range: true) }
+raises { ranged.read_rgb(range: 1) }
+raises { ranged.read_rgb(range: 1.5) }
+raises { ranged.read_rgb(range: [:limited]) }
+raises { ranged.read_rgb(:limited) }
+puts "none of them used a frame up, or changed the timestamp:"
+check { puts((ranged.timestamp * 1000).round.inspect) }
+check { puts(ranged.read_rgb(range: :limited).to_a[0][0].inspect) }
+check { puts((ranged.timestamp * 1000).round.inspect) }
+puts "at the end of the file:"
+raises { ranged.read_rgb(range: :wide) }
+raises { ranged.read_rgb(range: "limited") }
+check { puts(ranged.read_rgb(range: :limited).inspect) }
+puts "the range comes before the camera, closed or missing:"
+ranged.close
+raises { ranged.read_rgb(range: :wide) }
+raises { ranged.read_rgb(range: "limited") }
+raises { ranged.read_rgb(range: :limited) }
+raises { ranged.dup.read_rgb(range: :wide) }
+raises { ranged.dup.read_rgb(range: :limited) }
+raises { GPU::Camera.allocate.read_rgb(range: nil) }
+
 puts "== a closed camera"
 cam.close
 raises { cam.read_gray }

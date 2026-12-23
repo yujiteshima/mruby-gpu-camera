@@ -430,8 +430,8 @@ gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
   return luma;
 }
 
-/* Record the conversion of the frame's rows to RGB. 0 or -1. */
-static long convert_to_rgb(const gpu_camera *cam, gpu_core_buffer *yuyv, gpu_core_buffer *rgb) {
+/* Record the conversion of the frame's rows, in `range`, to RGB. 0 or -1. */
+static long convert_to_rgb(const gpu_camera *cam, gpu_core_buffer *yuyv, gpu_core_buffer *rgb, long range) {
   int64_t max_groups = gpu_core_max_workgroups();
 #ifdef CAMERA_V4L2_SIMULATED
   if (sim_fail_next_dispatch) {
@@ -440,11 +440,16 @@ static long convert_to_rgb(const gpu_camera *cam, gpu_core_buffer *yuyv, gpu_cor
   }
   if (sim_max_groups > 0) max_groups = sim_max_groups;
 #endif
-  return camera_rgb_dispatch(yuyv, rgb, cam->width, cam->height, max_groups);
+  return camera_rgb_dispatch(yuyv, rgb, cam->width, cam->height, range == GPU_CAM_RANGE_LIMITED, max_groups);
 }
 
-gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam) {
+gpu_core_buffer *gpu_cam_read_rgb_range(gpu_camera *cam, long range) {
   static const char fn[] = "GPU::Camera#read_rgb";
+  if (range != GPU_CAM_RANGE_FULL && range != GPU_CAM_RANGE_LIMITED) {
+    gpu_core_fail(GPU_CORE_ARGUMENT, "%s: a color range of %ld: it must be %d (full) or %d (limited)",
+                  fn, range, GPU_CAM_RANGE_FULL, GPU_CAM_RANGE_LIMITED);
+    return NULL;
+  }
   if (read_begin(cam, fn) != 0) return NULL;
   if (camera_rgb_prepare() != 0) return NULL;
 
@@ -458,7 +463,7 @@ gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam) {
   gpu_core_buffer *rgb = gpu_core_buffer_create(0, GPU_CORE_BUFFER_STORAGE, GPU_CORE_DTYPE_UINT8, 3,
                                                 cam->height, cam->width, 3, 0);
   if (rgb) {
-    if (frame_into(cam, fn, yuyv, camera_yuyv_rows) == 0 && convert_to_rgb(cam, yuyv, rgb) == 0) {
+    if (frame_into(cam, fn, yuyv, camera_yuyv_rows) == 0 && convert_to_rgb(cam, yuyv, rgb, range) == 0) {
       read_end(cam);
     } else {
       gpu_core_buffer_release(rgb);
@@ -467,6 +472,10 @@ gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam) {
   }
   gpu_core_buffer_release(yuyv);   /* the batch keeps it until the dispatch has run */
   return rgb;
+}
+
+gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam) {
+  return gpu_cam_read_rgb_range(cam, GPU_CAM_RANGE_FULL);
 }
 
 long gpu_cam_rewind(gpu_camera *cam) {

@@ -8,6 +8,25 @@ blue: [0, 0, 254] [0, 0, 254]
 yellow: [255, 255, 1] [255, 255, 1]
 cyan: [1, 255, 255] [1, 255, 255]
 magenta: [255, 0, 254] [255, 0, 254]
+== colors in limited range, where Y is 16 for black and 235 for white
+black: [0, 0, 0] [0, 0, 0]
+white: [255, 255, 255] [255, 255, 255]
+neutral gray: [128, 128, 128] [128, 128, 128]
+red: [254, 0, 0] [254, 0, 0]
+green: [0, 255, 1] [0, 255, 1]
+blue: [0, 0, 255] [0, 0, 255]
+yellow: [255, 255, 0] [255, 255, 0]
+cyan: [1, 255, 255] [1, 255, 255]
+magenta: [255, 0, 254] [255, 0, 254]
+a Y of 0: [0, 0, 0] [0, 0, 0]
+with a red V: [32, 0, 0] [32, 0, 0]
+a Y of 255: [255, 255, 255] [255, 255, 255]
+with a cyan V: [218, 255, 255] [218, 255, 255]
+everything at 0: [0, 136, 0] [0, 136, 0]
+everything at 255: [255, 125, 255] [255, 125, 255]
+a G of 168.4999999: [199, 168, 0] [199, 168, 0]
+a G of 1.5000001: [0, 2, 251] [0, 2, 251]
+by the formula: true
 == a file of three frames of 8x4
 frame 0: GPU::UInt8 [4, 8, 3], 2500 ms, :fps
   [[[171, 0, 0], [178, 0, 0], [168, 0, 0], [175, 0, 0], [165, 0, 24], [172, 0, 31], [163, 0, 70], [170, 0, 77]], [[157, 0, 0], [164, 0, 0], [155, 0, 11], [162, 0, 18], [152, 0, 57], [159, 0, 64], [149, 0, 103], [156, 5, 110]], [[144, 0, 0], [151, 0, 5], [141, 0, 44], [148, 0, 51], [138, 4, 89], [145, 11, 96], [135, 21, 135], [142, 28, 142]], [[130, 0, 30], [137, 1, 37], [127, 11, 76], [134, 18, 83], [124, 27, 122], [131, 34, 129], [122, 43, 168], [129, 50, 175]]]
@@ -35,16 +54,40 @@ true
 [71, 78, 85, 92, 99, 106, 113, 120]
 2567
 nil
+== the same file in limited range: the frames, the times and the end of the file are as they were
+frame 0: GPU::UInt8 [4, 8, 3], 2500 ms, :fps
+  [[[176, 0, 0], [184, 0, 0], [173, 0, 0], [181, 0, 0], [170, 0, 10], [179, 0, 18], [168, 0, 63], [176, 0, 71]], [[161, 0, 0], [169, 0, 0], [158, 0, 0], [166, 0, 3], [155, 0, 47], [163, 0, 55], [152, 0, 100], [160, 0, 108]], [[146, 0, 0], [154, 0, 0], [143, 0, 32], [151, 0, 40], [140, 0, 85], [148, 0, 93], [137, 7, 137], [145, 15, 145]], [[131, 0, 17], [139, 0, 25], [128, 0, 69], [136, 3, 77], [125, 14, 122], [133, 22, 130], [122, 33, 175], [130, 41, 183]]]
+  by the formula: true
+frame 1: GPU::UInt8 [4, 8, 3], 2533 ms, :fps
+  [[[205, 0, 0], [213, 0, 0], [202, 0, 1], [210, 0, 9], [199, 0, 54], [208, 0, 62], [197, 0, 106], [205, 0, 115]], [[190, 0, 0], [198, 0, 0], [187, 0, 39], [195, 0, 47], [184, 0, 91], [192, 4, 99], [181, 15, 144], [189, 23, 152]], [[175, 0, 23], [183, 0, 31], [172, 3, 76], [180, 11, 84], [169, 22, 128], [177, 30, 137], [166, 41, 181], [174, 49, 189]], [[160, 10, 61], [168, 18, 69], [157, 29, 113], [165, 37, 121], [154, 48, 166], [162, 56, 174], [151, 67, 218], [159, 75, 227]]]
+  by the formula: true
+frame 2: GPU::UInt8 [4, 8, 3], 2567 ms, :fps
+  [[[234, 0, 0], [242, 0, 1], [231, 0, 45], [239, 0, 53], [228, 4, 98], [236, 12, 106], [225, 23, 150], [234, 31, 158]], [[219, 0, 30], [227, 0, 38], [216, 11, 82], [224, 19, 91], [213, 30, 135], [221, 38, 143], [210, 49, 188], [218, 57, 196]], [[204, 18, 67], [212, 26, 75], [201, 37, 120], [209, 45, 128], [198, 56, 172], [206, 64, 180], [195, 75, 225], [203, 83, 233]], [[188, 44, 104], [197, 53, 113], [186, 63, 157], [194, 72, 165], [183, 82, 210], [191, 91, 218], [180, 101, 255], [188, 110, 255]]]
+  by the formula: true
+nil
+2567
+the range is that of one read: limited, not given, full
+[[161, 0, 0], [169, 0, 0], [158, 0, 0], [166, 0, 3], [155, 0, 47], [163, 0, 55], [152, 0, 100], [160, 0, 108]]
+true
+true
 == frames that end inside a 32-bit word, and padded rows
 2x1, a row every 4 bytes: checksum 883, by the formula: true
+  in limited range: checksum 912, by the formula: true
 6x5, a row every 12 bytes: checksum 43791, by the formula: true
+  in limited range: checksum 42388, by the formula: true
 6x5, a row every 16 bytes: checksum 43791, by the formula: true
+  in limited range: checksum 42388, by the formula: true
 6x5, a row every 13 bytes: checksum 43791, by the formula: true
+  in limited range: checksum 42388, by the formula: true
 18x5, a row every 48 bytes: checksum 207932, by the formula: true
+  in limited range: checksum 207298, by the formula: true
 50x3, a row every 100 bytes: checksum 384586, by the formula: true
+  in limited range: checksum 390765, by the formula: true
 514x3, a row every 1028 bytes: checksum 4112540, by the formula: true
+  in limited range: checksum 4155379, by the formula: true
 == 640x480
 [480, 640, 3]: checksum 821441008, by the formula 821441008
+in limited range: checksum 830506296, by the formula 830506296
 == the conversion waits in the batch
 1
 2
@@ -54,10 +97,15 @@ the red of the first frame: [4, 8] [144, 151, 141, 148, 138, 145, 135, 142]
 dispatches: ["yuyv_to_rgb", "yuyv_to_rgb"]
 waits: [:profile]
 uploads: [64, 64]
+and in both ranges, in one batch:
+2
+[[130, 41, 183], [153, 80, 213]]
+dispatches: ["yuyv_to_rgb", "yuyv_to_rgb"]
 == a color frame as Floats
 [GPU::SFloat, [4, 8, 3]]
 [155, 0, 11]
 == close
+GPU::Camera::Error: the camera is closed
 GPU::Camera::Error: the camera is closed
 [203, 0, 0]
 done

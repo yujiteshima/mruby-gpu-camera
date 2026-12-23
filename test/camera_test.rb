@@ -101,14 +101,15 @@ def luma_frame(width, height, f)
 end
 
 # ---- the reference for read_rgb ----
-# BT.601 in full range, as README.md ("Color") gives it, in exact integers:
-# every factor is a fraction, and a result is rounded to the nearest integer,
-# a half up, and clamped to 0..255. The shader computes with other numbers,
-# the factors times 2^22, so the two agree only where both are right.
+# BT.601, as README.md ("Color") gives it, in exact integers: every factor is
+# a fraction, and a result is rounded to the nearest integer, a half up, and
+# clamped to 0..255. The shader computes with other numbers, the factors times
+# 2^22, so the two agree only where both are right.
 def clamp8(v)
   v < 0 ? 0 : (v > 255 ? 255 : v)
 end
 
+# In full range.
 def rgb_of(y, u, v)
   u -= 128
   v -= 128
@@ -117,9 +118,24 @@ def rgb_of(y, u, v)
    clamp8((2000 * y + 3544 * u + 1000).div(2000))]                             # Y + 1.772 U
 end
 
+# In limited range: 219 steps of Y, from 16, and 224 of U and V, around 128,
+# are the 255 of full range. The fractions are the formula's own, over 219,
+# 224 and the thousandths of its factors; the shader's come from reduced ones.
+def rgb_of_limited(y, u, v)
+  y -= 16
+  u -= 128
+  v -= 128
+  rb = 219 * 224 * 1000
+  g = 219 * 224 * 587_000
+  [clamp8((2 * 255 * (224 * 1000 * y + 219 * 1402 * v) + rb).div(2 * rb)),
+   clamp8((2 * 255 * (224 * 587_000 * y - 219 * (202_008 * u + 419_198 * v)) + g).div(2 * g)),
+   clamp8((2 * 255 * (224 * 1000 * y + 219 * 1772 * u) + rb).div(2 * rb))]
+end
+
 # What read_rgb must return for a frame of YUYV whose rows start every
 # `stride` bytes: the bytes R G B of each pixel, row after row.
-def rgb_frame(yuyv, width, height, stride = 2 * width)
+def rgb_frame(yuyv, width, height, stride = 2 * width, range: :full)
+  limited = range == :limited
   frame = ""
   height.times do |y|
     row = []
@@ -127,8 +143,9 @@ def rgb_frame(yuyv, width, height, stride = 2 * width)
       at = y * stride + pair * 4
       u = yuyv.getbyte(at + 1)
       v = yuyv.getbyte(at + 3)
-      row.concat(rgb_of(yuyv.getbyte(at), u, v))
-      row.concat(rgb_of(yuyv.getbyte(at + 2), u, v))
+      [yuyv.getbyte(at), yuyv.getbyte(at + 2)].each do |luma|
+        row.concat(limited ? rgb_of_limited(luma, u, v) : rgb_of(luma, u, v))
+      end
     end
     frame << row.pack("C*")
   end
@@ -618,6 +635,199 @@ GPU.sync_mode = :deferred
 assert_equal("and gives the same", rgb0.to_a, now.to_a)
 lazy.close
 
+# ---- colors in limited range ----
+# read_rgb(range: :limited) takes a frame in which Y is 16 for black and 235
+# for white, and U and V are 16 to 240. Everything but the formula is as in
+# full range, which is what read_rgb takes when it is not told.
+both = GPU::Camera.open_file(FIXTURE, 64, 48, fps: 10)
+limited0 = both.read_rgb(range: :limited)
+assert_equal("range: :limited returns a GPU::UInt8 of [height, width, 3], with the frame's time", [GPU::UInt8, [48, 64, 3], 0.0, :fps],
+             [limited0.class, limited0.shape, both.timestamp, both.timestamp_source])
+assert_equal("frame 0 in limited range", rgb_frame(yuyv_frame(64, 48, 0), 64, 48, range: :limited), limited0.to_a.flatten.pack("C*"))
+assert_equal("range: :full is what read_rgb takes without it: frame 1", [rgb1.to_a, 0.1], [both.read_rgb(range: :full).to_a, both.timestamp])
+assert_equal("the end of the file, whatever the range, and the time of the last frame stays", [nil, nil, nil, 0.1],
+             [both.read_rgb(range: :limited), both.read_rgb(range: :full), both.read_rgb, both.timestamp])
+both.rewind
+assert_equal("after rewind it is frame 0 again", [limited0.to_a, 0.0], [both.read_rgb(range: :limited).to_a, both.timestamp])
+both.close
+assert_raise("range: :limited on a closed camera raises", GPU::Camera::Error, "the camera is closed") { both.read_rgb(range: :limited) }
+
+# Colors with their Y, U and V in limited range. A Y below 16 or above 235 is
+# not taken as 16 or 235: it is blacker than black or whiter than white, which
+# shows where U and V bring a color back into 0..255.
+known = [
+  ["black",                        [16, 128, 128],  [0, 0, 0]],
+  ["white",                        [235, 128, 128], [255, 255, 255]],
+  ["neutral gray",                 [126, 128, 128], [128, 128, 128]],
+  ["a step above black",           [17, 128, 128],  [1, 1, 1]],
+  ["a step below white",           [234, 128, 128], [254, 254, 254]],
+  ["red",                          [81, 90, 240],   [254, 0, 0]],
+  ["green",                        [145, 54, 34],   [0, 255, 1]],
+  ["blue",                         [41, 240, 110],  [0, 0, 255]],
+  ["yellow",                       [210, 16, 146],  [255, 255, 0]],
+  ["cyan",                         [170, 166, 16],  [1, 255, 255]],
+  ["magenta",                      [106, 202, 222], [255, 0, 254]],
+  ["a Y of 0",                     [0, 128, 128],   [0, 0, 0]],
+  ["a Y of 15",                    [15, 128, 128],  [0, 0, 0]],
+  ["a Y of 236",                   [236, 128, 128], [255, 255, 255]],
+  ["a Y of 255",                   [255, 128, 128], [255, 255, 255]],
+  ["a Y of 0 with a red V",        [0, 128, 160],   [32, 0, 0]],
+  ["a Y of 16 with that V",        [16, 128, 160],  [51, 0, 0]],
+  ["a Y of 255 with a cyan V",     [255, 128, 90],  [218, 255, 255]],
+  ["a Y of 235 with that V",       [235, 128, 90],  [194, 255, 255]],
+  ["the lowest legal Y, U and V",  [16, 16, 16],    [0, 135, 0]],
+  ["the highest",                  [235, 240, 240], [255, 120, 255]],
+  ["everything at 0",              [0, 0, 0],       [0, 136, 0]],
+  ["everything at 255",            [255, 255, 255], [255, 125, 255]],
+  ["the darkest Y, U and V at 255", [0, 255, 255],  [184, 0, 238]],
+  ["the brightest, U and V at 0",  [255, 0, 0],     [74, 255, 20]],
+]
+bytes = []
+known.each { |_, yuv, _| y, u, v = yuv; bytes << y << u << y << v }
+known.reverse.each { |_, yuv, _| y, u, v = yuv; bytes << y << u << y << v }
+swatches = GPU::Camera.open_file(write_file("tmp_colors_limited.yuyv", bytes.pack("C*")), 2 * known.size, 2)
+rows = swatches.read_rgb(range: :limited).to_a
+swatches.close
+known.each_with_index do |(name, yuv, expected), i|
+  back = known.size - 1 - i
+  assert_equal("limited range: #{name}: Y, U and V of #{yuv.inspect} are the RGB #{expected.inspect}", [expected] * 5,
+               [rgb_of_limited(*yuv), rows[0][2 * i], rows[0][2 * i + 1], rows[1][2 * back], rows[1][2 * back + 1]])
+end
+
+# The 24 inputs whose exact G is nearest to a half, of all 2^24: Y, U, V and G.
+# No G is a half; these are off one by a millionth at most, so arithmetic that
+# is a little off gets one of them wrong: one more or one less in a factor of
+# the shader that matters for any input, 21 bits, or 32-bit floats.
+nearest_g = [
+  [144, 14, 159, 168], [71, 14, 159, 83],    [217, 14, 159, 253], [34, 242, 97, 2],     [107, 242, 97, 87],   [180, 242, 97, 172],
+  [64, 82, 206, 10],   [137, 82, 206, 95],   [210, 82, 206, 180], [41, 174, 50, 75],    [114, 174, 50, 160],  [187, 174, 50, 245],
+  [130, 150, 253, 22], [203, 150, 253, 107], [48, 106, 3, 148],   [121, 106, 3, 233],   [207, 219, 255, 84],  [44, 37, 1, 171],
+  [141, 151, 208, 72], [214, 151, 208, 157], [37, 105, 48, 98],   [110, 105, 48, 183],  [103, 173, 95, 110],  [75, 83, 161, 60],
+]
+bytes = []
+nearest_g.each { |y, u, v, _| bytes << y << u << y << v }
+hard = GPU::Camera.open_file(write_file("tmp_nearest_g.yuyv", bytes.pack("C*")), 2 * nearest_g.size, 1)
+row = hard.read_rgb(range: :limited).to_a[0]
+hard.close
+assert_equal("limited range: the 24 G nearest to a half are rounded to the right side", nearest_g.map { |_, _, _, g| [g, g] },
+             (0...nearest_g.size).map { |i| [row[2 * i][1], row[2 * i + 1][1]] })
+assert_equal("and the formula in this script gives the same", nearest_g.map { |_, _, _, g| g },
+             nearest_g.map { |y, u, v, _| rgb_of_limited(y, u, v)[1] })
+assert_equal("limited range: the two pixels of a pair share U and V", [[rgb_of_limited(40, 90, 160), rgb_of_limited(200, 90, 160)]],
+             GPU::Camera.open_file(pair_path, 2, 1).read_rgb(range: :limited).to_a)
+
+if T
+  assert_equal("a color frame in limited range: dtype and shape", ["uint8", [48, 64, 3]], [T.dtype(limited0), T.shape(limited0)])
+
+  # R depends on Y and V alone, and B on Y and U. This frame has every Y with
+  # every U and every V, so it shows every R and every B there is.
+  luma = ""
+  256.times do |c|
+    row = []
+    128.times { |i| row << 2 * i << c << 2 * i + 1 << c }
+    luma << row.pack("C*")
+  end
+  all = GPU::Camera.open_file(write_file("tmp_luma_256x256.yuyv", luma), 256, 256)
+  assert_bytes("limited range: every Y with every U and every V, exactly", rgb_frame(luma, 256, 256, range: :limited),
+               T.bytes(all.read_rgb(range: :limited)))
+  all.rewind
+  assert_bytes("and the same frame in full range", rgb_frame(luma, 256, 256), T.bytes(all.read_rgb))
+  all.close
+
+  # And every U with every V, which G needs, with the two Y of the frame above.
+  all = GPU::Camera.open_file(File.join(DIR, "tmp_chroma_512x256.yuyv"), 512, 256)
+  assert_bytes("limited range: every U with every V, exactly", rgb_frame(chroma, 512, 256, range: :limited),
+               T.bytes(all.read_rgb(range: :limited)))
+  all.close
+
+  [[2, 1], [6, 5], [18, 5], [50, 3], [514, 3], [640, 480]].each do |width, height|
+    yuyv = yuyv_frame(width, height, 0)
+    small = GPU::Camera.open_file(write_file("tmp_#{width}x#{height}_limited.yuyv", yuyv), width, height)
+    assert_bytes("#{width}x#{height} in limited range", rgb_frame(yuyv, width, height, range: :limited),
+                 T.bytes(small.read_rgb(range: :limited)))
+    small.close
+  end
+end
+[[18, 5, 48], [6, 5, 13]].each do |width, height, stride|
+  padded = GPU::Camera.open_file(File.join(DIR, "tmp_padded_#{width}x#{height}_#{stride}.yuyv"), width, height, stride)
+  assert_equal("#{width}x#{height} in limited range, a row every #{stride} bytes: without the padding",
+               rgb_frame(yuyv_frame(width, height, 0), width, height, range: :limited),
+               padded.read_rgb(range: :limited).to_a.flatten.pack("C*"))
+  padded.close
+end
+
+# The range is that of one read, not a setting of the camera.
+turns = GPU::Camera.open_file(four, 16, 2, fps: 30, start: 7.0)
+frames = (0..3).map { |f| yuyv_frame(16, 2, f) }
+seen = [turns.read_rgb(range: :limited), turns.read_rgb, turns.read_gray, turns.read_rgb(range: :limited)]
+assert_equal("each read is in the range it is given, and takes the next frame",
+             [rgb_frame(frames[0], 16, 2, range: :limited), rgb_frame(frames[1], 16, 2), luma_frame(16, 2, 2),
+              rgb_frame(frames[3], 16, 2, range: :limited)],
+             seen.map { |frame| frame.to_a.flatten.pack("C*") })
+assert_equal("with that frame's time", 7.0 + 3 / 30.0, turns.timestamp)
+turns.close
+
+# Any other range: raises before the camera is looked at. It uses no frame up,
+# makes no buffer, and leaves the timestamp.
+wrong_ranges = [
+  [:wide,      ArgumentError, "must be :full or :limited, got :wide"],
+  [:Limited,   ArgumentError, "must be :full or :limited, got :Limited"],
+  [:"16-235",  ArgumentError, "must be :full or :limited, got :\"16-235\""],
+  ["limited",  TypeError,     "must be a Symbol, :full or :limited, got String"],
+  ["full",     TypeError,     "must be a Symbol, :full or :limited, got String"],
+  [nil,        TypeError,     "must be a Symbol, :full or :limited, got nil"],
+  [true,       TypeError,     "must be a Symbol, :full or :limited, got true"],
+  [1,          TypeError,     "must be a Symbol, :full or :limited, got Integer"],
+  [[:limited], TypeError,     "must be a Symbol, :full or :limited, got Array"],
+]
+strict = GPU::Camera.open_file(FIXTURE, 64, 48, fps: 10, start: 3.0)
+strict.read_gray
+GC.start
+GPU.sync
+buffers = GPU.memory[:buffers]
+wrong_ranges.each do |range, error, message|
+  assert_raise("range: #{range.inspect}", error, "GPU::Camera#read_rgb: range: #{message}") { strict.read_rgb(range: range) }
+end
+assert_raise("a range without its keyword", ArgumentError, "wrong number of arguments") { strict.read_rgb(:limited) }
+assert_raise("a keyword that read_rgb does not have", ArgumentError, "unknown keyword", "fps") { strict.read_rgb(fps: 30) }
+assert_equal("none of them recorded a dispatch, made a buffer or changed the timestamp", [0, true, 3.0],
+             [GPU.pending, GPU.memory[:buffers] <= buffers, strict.timestamp])
+assert_equal("nor used a frame up: the next read returns frame 1",
+             [rgb_frame(yuyv_frame(64, 48, 1), 64, 48, range: :limited), 3.0 + 1 / 10.0],
+             [strict.read_rgb(range: :limited).to_a.flatten.pack("C*"), strict.timestamp])
+assert_raise("at the end of the file a wrong range raises too", ArgumentError, "got :wide") { strict.read_rgb(range: :wide) }
+assert_raise("of either kind", TypeError, "got String") { strict.read_rgb(range: "limited") }
+assert_true("and a right one returns nil", strict.read_rgb(range: :limited).nil?)
+strict.close
+assert_raise("on a closed camera a wrong range comes first", ArgumentError, "got :wide") { strict.read_rgb(range: :wide) }
+
+# Both ranges wait in one batch.
+GPU.sync
+lazy = GPU::Camera.open_file(FIXTURE, 64, 48)
+first = lazy.read_rgb(range: :limited)
+second = lazy.read_rgb
+assert_equal("a read in each range: both conversions wait in the batch", 2, GPU.pending)
+assert_equal("and are right when a value is asked for", [limited0.to_a, rgb1.to_a, 0], [first.to_a, second.to_a, GPU.pending])
+prof = GPU.profile do
+  lazy.rewind
+  lazy.read_rgb(range: :limited)
+  lazy.read_rgb(range: :full)
+end
+assert_equal("GPU.profile shows one dispatch for each, yuyv_to_rgb, one wait, and one upload for each",
+             [["yuyv_to_rgb"] * 2, [:profile], [64 * 48 * 2] * 2],
+             [prof.dispatches.map { |d| d[:label] }, prof.waits.map { |w| w[:reason] }, prof.transfers.map { |t| t[:bytes] }])
+before = buffers_in_use
+20.times { lazy.rewind; lazy.read_rgb(range: :limited) }
+left = buffers_in_use - before
+assert_true("20 frames in limited range that nothing holds leave no buffers behind", left < 5, left.to_s)
+GPU.sync_mode = :eager
+lazy.rewind
+now = lazy.read_rgb(range: :limited)
+assert_equal("with GPU.sync_mode = :eager this conversion runs at once too", 0, GPU.pending)
+GPU.sync_mode = :deferred
+assert_equal("and gives the same", limited0.to_a, now.to_a)
+lazy.close
+
 # ---- closing ----
 assert_true("close returns nil", cam.close.nil?)
 assert_true("a closed camera says so", cam.closed?)
@@ -704,6 +914,7 @@ GPU.pool_limit = 0      # no freed buffer to take again,
 GPU.memory_limit = 1    # and no new one can be made
 assert_raise("read_gray without device memory", GPU::OutOfMemoryError) { keep.read_gray }
 assert_raise("read_rgb without device memory", GPU::OutOfMemoryError) { keep.read_rgb }
+assert_raise("read_rgb in limited range without device memory", GPU::OutOfMemoryError) { keep.read_rgb(range: :limited) }
 GPU.memory_limit = nil
 GPU.pool_limit = nil
 assert_equal("and the timestamp is still that of the last frame returned", 7.0 + 1 / 30.0, keep.timestamp)
@@ -1283,7 +1494,61 @@ if T
       prof = GPU.profile { rgb = cam.read_rgb }
       assert_equal("sim: 64x48 with at most #{most} workgroups in x", [groups], prof.dispatches.map { |d| d[:groups] })
       assert_bytes("sim: gives the same colors", rgb_frame(sim_yuyv(64, 48, 0), 64, 48), T.bytes(rgb))
+      T.sim_pause(2000)
+      assert_bytes("sim: and in limited range", rgb_frame(sim_yuyv(64, 48, 1), 64, 48, range: :limited), T.bytes(cam.read_rgb(range: :limited)))
     end
+  end
+
+  # -- colors in limited range --
+  # What most cameras give. The range goes to the shader and nowhere else, so
+  # the frame, its timestamp and the driver's buffers are as in full range.
+  with_sim({ chroma: 1 }) do |cam|
+    rgb = cam.read_rgb(range: :limited)
+    assert_equal("sim: a frame in limited range: a GPU::UInt8 of [height, width, 3], with the driver's timestamp",
+                 [GPU::UInt8, [48, 64, 3], sim_frame_start(0), :driver], [rgb.class, rgb.shape, cam.timestamp, cam.timestamp_source])
+    assert_equal("sim: the driver has its four buffers again before the conversion has run", [4, true],
+                 [T.sim_state[:in_driver], GPU.pending > 0])
+    T.sim_pause(2000)
+    before = T.sim_state
+    assert_raise("sim: a wrong range", ArgumentError, "range: must be :full or :limited, got :wide") { cam.read_rgb(range: :wide) }
+    assert_raise("sim: a range that is not a Symbol", TypeError, "range: must be a Symbol", "got String") { cam.read_rgb(range: "limited") }
+    assert_equal("sim: neither asks the driver for a frame, waits, or changes the timestamp", [before, sim_frame_start(0)],
+                 [T.sim_state, cam.timestamp])
+    rgb1 = cam.read_rgb(range: :limited)
+    assert_equal("sim: the next read returns the next frame", sim_frame_start(1), cam.timestamp)
+    T.sim_pause(2000)
+    rgb2 = cam.read_rgb(range: :full)
+    assert_bytes("sim: frame 0 in limited range", rgb_frame(sim_yuyv(64, 48, 0), 64, 48, range: :limited), T.bytes(rgb))
+    assert_bytes("sim: frame 1 in limited range", rgb_frame(sim_yuyv(64, 48, 1), 64, 48, range: :limited), T.bytes(rgb1))
+    assert_bytes("sim: frame 2 in full range", rgb_frame(sim_yuyv(64, 48, 2), 64, 48), T.bytes(rgb2))
+    T.sim_pause(500_000)
+    before = T.sim_state[:now]
+    cam.read_rgb(range: :limited)
+    waited = T.sim_state[:now] - before
+    age = T::SimCamera.now - cam.timestamp
+    assert_true("sim: after a pause of 0.5 s it waits for a new frame, 25 ms old", waited > 20_000 && age >= 0.025 && age < 0.026,
+                [waited, age].inspect)
+  end
+  with_sim({ chroma: 1, width: 50, height: 5, stride: 164 }) do |cam|
+    assert_bytes("sim: 50x5 in limited range, rows padded by the driver to 164 bytes",
+                 rgb_frame(sim_yuyv(50, 5, 0), 50, 5, range: :limited), T.bytes(cam.read_rgb(range: :limited)))
+  end
+  [["fail_copy", GPU::OutOfMemoryError], ["fail_dispatch", GPU::Error]].each do |setting, error|
+    with_sim({ chroma: 1 }) do |cam|
+      cam.read_rgb(range: :limited)
+      T.sim_pause(2000)
+      T.sim_set(setting, 1)
+      assert_raise("sim: #{setting}: read_rgb(range: :limited) raises", error, "simulated") { cam.read_rgb(range: :limited) }
+      assert_equal("sim: #{setting}: the driver has all four buffers again, and the timestamp stays",
+                   [4, sim_frame_start(0), :driver], [T.sim_state[:in_driver], cam.timestamp, cam.timestamp_source])
+      rgb = cam.read_rgb(range: :limited)
+      assert_equal("sim: #{setting}: the read after it returns the next frame", sim_frame_start(2), cam.timestamp)
+      assert_bytes("sim: #{setting}: in limited range", rgb_frame(sim_yuyv(64, 48, 2), 64, 48, range: :limited), T.bytes(rgb))
+    end
+  end
+  with_sim do |cam|
+    cam.close
+    assert_raise("sim: range: :limited on a closed device", GPU::Camera::Error, "the camera is closed") { cam.read_rgb(range: :limited) }
   end
 
   # -- devices that cannot be used --

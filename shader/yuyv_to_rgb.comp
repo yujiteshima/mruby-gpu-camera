@@ -1,17 +1,27 @@
 #version 450
 
-// yuyv_to_rgb: a YUYV frame -> its RGB bytes, by BT.601 in full range.
+// yuyv_to_rgb: a YUYV frame -> its RGB bytes, by BT.601. In full range, where
+// Y is 0 for black and 255 for white:
 //
 //   R = Y                             + 1.402 (V - 128)
 //   G = Y - 0.202008/0.587 (U - 128)  - 0.419198/0.587 (V - 128)
 //   B = Y + 1.772 (U - 128)
 //
-// each rounded to the nearest integer, a half up, and clamped to 0..255.
+// In limited range, where Y is 16 for black and 235 for white, 219 steps
+// apart, and U and V are 16..240, 224 steps:
+//
+//   R = 255/219 (Y - 16)                                       + 255/224 * 1.402 (V - 128)
+//   G = 255/219 (Y - 16) - 255/224 * 0.202008/0.587 (U - 128)  - 255/224 * 0.419198/0.587 (V - 128)
+//   B = 255/219 (Y - 16) + 255/224 * 1.772 (U - 128)
+//
+// Each is rounded to the nearest integer, a half up, and clamped to 0..255.
 // (0.202008 is 0.114 * 1.772 and 0.419198 is 0.299 * 1.402; the two factors
-// of G are about 0.344136 and 0.714136.)
+// of G are about 0.344136 and 0.714136 in full range, and 0.391762 and
+// 0.812968 in limited range.)
 //
 // The arithmetic is on integers, so every device gives the same bytes, and
-// they are the bytes of the formula above for every Y, U and V: see BITS.
+// they are the bytes of the formulas above for every Y, U and V: see BITS and
+// PER73.
 //
 // YUYV packs two pixels into four bytes, Y0 U Y1 V, which is one word of the
 // input; the two share U and V. The host uploads the rows without their
@@ -32,10 +42,11 @@ layout(push_constant) uniform PushConstants {
     uint pixels;   // of the frame: an even number
     uint row;      // invocations in one row of the dispatch, which has more rows
                    // than one when a frame needs more workgroups than fit in x
+    uint limited;  // 0: the frame is in full range, 1: in limited range
 } pc;
 
-// The factors, times 2^22 and rounded. A product stays below 2^30, so the
-// sums fit in 32 bits. With 22 bits the rounding of the factors moves no
+// Full range. The factors, times 2^22 and rounded. A product stays below 2^30,
+// so the sums fit in 32 bits. With 22 bits the rounding of the factors moves no
 // result, except where the formula gives exactly a half: 1.772 * -125 is
 // -221.5. ROUND is a half and a little more (64 / 2^22), which brings those
 // back up and is too little to move any other. Checked for all 2^24 inputs.
@@ -46,6 +57,31 @@ const int G_U   = 1443412;   // 0.202008 / 0.587
 const int G_V   = 2995305;   // 0.419198 / 0.587
 const int B_U   = 7432307;   // 1.772
 
+// Limited range. Y has a factor too, 255/219, which is 85/73, and the sums
+// above do not have the bits for it: with 21, the most that fit, G is off by
+// one for some 200 of the 2^24 inputs. So the sums are in 73rds, in which the
+// part of Y is a whole number:
+//
+//   R = floor((85 (Y - 16) + C) / 73),  C = floor(73 * 255/224 * 1.402 (V - 128) + 73/2)
+//
+// and the same for G and B. Rounding C down moves no result, because all that
+// is added to it is whole, and it is divided by a whole number. C depends on U
+// and V alone, as in full range, so 22 bits are enough again. The whole part
+// of each factor is multiplied apart from them, and what is left stays below
+// 2^30. No input gives exactly a half. Checked for all 2^24 inputs.
+const int ROUND73 = 73 << (BITS - 1);   // 73/2
+const int R_V73   = 2138908;   // 73 * 255/224 * 1.402          - 116
+const int G_U73   = 2510908;   // 73 * 255/224 * 0.202008/0.587 - 28
+const int G_V73   = 1453906;   // 73 * 255/224 * 0.419198/0.587 - 59
+const int B_U73   = 1081906;   // 73 * 255/224 * 1.772          - 147
+const int PER73   = 57457;     // 1/73, rounded up
+
+// n / 73, rounded down and clamped to 0..255. PER73 gives the exact quotient
+// for every n that is left after the clamp.
+ivec2 from73(ivec2 n) {
+    return (clamp(n, 0, 73 * 256 - 1) * PER73) >> BITS;
+}
+
 // The two pixels of one word, each as r | g << 8 | b << 16.
 uvec2 rgb(uint yuyv) {
     ivec2 y = ivec2(yuyv & 0xffu, (yuyv >> 16) & 0xffu);
@@ -53,9 +89,17 @@ uvec2 rgb(uint yuyv) {
     int   v = int(yuyv >> 24) - 128;
 
     // >> of a negative int keeps the sign, so it rounds down.
-    ivec2 r = clamp(y + ((R_V * v + ROUND) >> BITS), 0, 255);
-    ivec2 g = clamp(y + ((ROUND - G_U * u - G_V * v) >> BITS), 0, 255);
-    ivec2 b = clamp(y + ((B_U * u + ROUND) >> BITS), 0, 255);
+    ivec2 r, g, b;
+    if (pc.limited == 0u) {
+        r = clamp(y + ((R_V * v + ROUND) >> BITS), 0, 255);
+        g = clamp(y + ((ROUND - G_U * u - G_V * v) >> BITS), 0, 255);
+        b = clamp(y + ((B_U * u + ROUND) >> BITS), 0, 255);
+    } else {
+        y = 85 * (y - 16);
+        r = from73(y + 116 * v + ((R_V73 * v + ROUND73) >> BITS));
+        g = from73(y - 28 * u - 59 * v + ((ROUND73 - G_U73 * u - G_V73 * v) >> BITS));
+        b = from73(y + 147 * u + ((B_U73 * u + ROUND73) >> BITS));
+    }
     return uvec2(r | (g << 8) | (b << 16));
 }
 
