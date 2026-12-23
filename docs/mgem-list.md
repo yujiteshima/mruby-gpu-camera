@@ -1,6 +1,6 @@
 # Draft `mruby/mgem-list` entry
 
-This document holds the draft `.gem` file and submission steps for registering `mruby-gpu-camera` in [`mruby/mgem-list`](https://github.com/mruby/mgem-list) after `0.1.0` merges and `v0.1.0` is tagged.
+This document holds the draft `.gem` file and submission steps for registering `mruby-gpu-camera` in [`mruby/mgem-list`](https://github.com/mruby/mgem-list) after `0.2.0` merges and `v0.2.0` is tagged.
 
 It is kept as documentation here rather than as a top-level `.gem` file so it does not clutter `spin pack` copies or the repository root.
 
@@ -10,7 +10,7 @@ Matches the YAML format of `mruby-gpu-narray.gem` and `mruby-gpu-kernel.gem` in 
 
 ```yaml
 name: mruby-gpu-camera
-description: Camera frames as GPU arrays for mruby (V4L2 capture, YUYV luma as GPU::UInt8)
+description: Camera frames as GPU arrays for mruby (V4L2 capture, YUYV luma and GPU RGB as GPU::UInt8)
 author: Yuji Teshima
 website: https://github.com/yujiteshima/mruby-gpu-camera
 protocol: git
@@ -28,12 +28,12 @@ Notes:
 
 ## Submission steps (after merging this release PR)
 
-1. Tag and push `v0.1.0` on `main` (and optionally publish a GitHub Release from `CHANGELOG.md`):
+1. Tag and push `v0.2.0` on `main` (and optionally publish a GitHub Release from `CHANGELOG.md`):
 
    ```sh
    git fetch origin
-   git tag -a v0.1.0 origin/main -m "mruby-gpu-camera 0.1.0"
-   git push origin v0.1.0
+   git tag -a v0.2.0 origin/main -m "mruby-gpu-camera 0.2.0"
+   git push origin v0.2.0
    ```
 
 2. Fork/clone `mruby/mgem-list`, create a branch, and add `mruby-gpu-camera.gem` at the repository root with the YAML above.

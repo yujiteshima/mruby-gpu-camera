@@ -4,7 +4,9 @@ All notable changes to `mruby-gpu-camera` are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
+
+Release adding GPU-accelerated YUYV-to-RGB color output (`cam.read_rgb` with `range: :full` and `range: :limited`, Core API 0.3, embedded SPIR-V checked in CI, mruby + Spinel).
 
 ### Added
 
@@ -18,9 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Core API 0.2: `gpu_cam_read_rgb` and `gpu_cam_shutdown`.
   - CI makes the SPIR-V again from its source, compares it with the commit and runs `spirv-val` on it.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-20
 
-First release of `mruby-gpu-camera` (version `0.1.0` in `mrbgem.rake` and `spin.toml`; tag `v0.1.0` will be created after this release PR merges).
+First release of `mruby-gpu-camera` (tagged `v0.1.0`).
 
 ### Added
 
