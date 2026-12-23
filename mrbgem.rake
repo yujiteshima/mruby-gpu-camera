@@ -1,7 +1,7 @@
 MRuby::Gem::Specification.new('mruby-gpu-camera') do |spec|
   spec.license = 'MIT'
   spec.authors = 'Yuji Teshima'
-  spec.version = '0.1.0'
+  spec.version = '0.2.0'
   spec.summary = 'Camera frames as GPU arrays for mruby: V4L2 capture, luma or RGB of YUYV as GPU::UInt8'
 
   # A frame is a buffer of mruby-gpu-runtime (gpu_runtime.h), wrapped as a
