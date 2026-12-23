@@ -20,8 +20,9 @@
 #   an Array or a Hash of mixed values.
 # - A camera whose handle is passed to a core function is held in a local, in
 #   self or in an argument until the call returns: gpu_cam_read_gray() and
-#   gpu_cam_read_rgb() make buffers, so the runtime's core may run the collect
-#   hook inside them, and the camera's finalizer must not free the camera then.
+#   gpu_cam_read_rgb_range() make buffers, so the runtime's core may run the
+#   collect hook inside them, and the camera's finalizer must not free the
+#   camera then.
 # - A class defines initialize, never self.new. GPU::Camera defines neither: a
 #   camera is made by open or open_file.
 # - An ffi_func is called through its module, spelled out:
@@ -36,7 +37,7 @@ module GPU
   # gpu_core_buffer *.
   module CamNative
     # The version of gpu_camera_core.h that this file was written against.
-    ffi_const :GPU_CAM_API_VERSION, 2    # (0 << 16) | 2
+    ffi_const :GPU_CAM_API_VERSION, 3    # (0 << 16) | 3
     ffi_func :gpu_cam_api_version, [], :long
     ffi_func :gpu_cam_check_core,  [], :long
     ffi_func :gpu_cam_shutdown,    [], :void
@@ -58,6 +59,9 @@ module GPU
     # Reading
     ffi_func :gpu_cam_check_open, [:ptr], :long
     ffi_func :gpu_cam_read_gray,  [:ptr], :ptr
+    ffi_const :GPU_CAM_RANGE_FULL,    0
+    ffi_const :GPU_CAM_RANGE_LIMITED, 1
+    ffi_func :gpu_cam_read_rgb_range, [:ptr, :long], :ptr
     ffi_func :gpu_cam_read_rgb,   [:ptr], :ptr
     ffi_func :gpu_cam_at_end,     [:ptr], :long
     ffi_func :gpu_cam_rewind,     [:ptr], :long
@@ -200,12 +204,16 @@ module GPU
       GPU::NArray.wrap(GPU::UInt8, frame)
     end
 
-    # #read_rgb: the next frame's colors, a GPU::UInt8 of [height, width, 3],
-    # or nil after the last frame of a file. The rest is as in read_gray.
-    def read_rgb
+    # #read_rgb(range: :full): the next frame's colors, a GPU::UInt8 of
+    # [height, width, 3], or nil after the last frame of a file. range: is that
+    # of the frame's Y, U and V, :full or :limited. The rest is as in read_gray.
+    # The argument is read before the camera is looked at, so a wrong one raises
+    # on a closed camera and at the end of a file too, and uses no frame up.
+    def read_rgb(range: :full)
+      wanted = Camera.range_arg(range)
       h = checked_handle
       GPU.raise_last if GPU::CamNative.gpu_cam_check_open(h) != 0
-      frame = GPU::CamNative.gpu_cam_read_rgb(h)
+      frame = GPU::CamNative.gpu_cam_read_rgb_range(h, wanted)
       if frame.nil?
         return nil if GPU::CamNative.gpu_cam_at_end(h) != 0
         GPU.raise_last
@@ -298,6 +306,17 @@ module GPU
     def self.float_arg(v)
       return v.to_f if v.is_a?(Integer) || v.is_a?(Float)
       raise TypeError, "#{Camera.value_name(v)} cannot be converted to Float"
+    end
+
+    # The keyword range: of read_rgb, as the core's number. Only the two Symbols
+    # are taken; a String is a TypeError.
+    def self.range_arg(v)
+      unless v.is_a?(Symbol)
+        raise TypeError, "GPU::Camera#read_rgb: range: must be a Symbol, :full or :limited, got #{Camera.value_name(v)}"
+      end
+      return GPU::CamNative::GPU_CAM_RANGE_FULL if v == :full
+      return GPU::CamNative::GPU_CAM_RANGE_LIMITED if v == :limited
+      raise ArgumentError, "GPU::Camera#read_rgb: range: must be :full or :limited, got #{v.inspect}"
     end
 
     # A value as mruby's messages name it (%Y): nil, true and false as

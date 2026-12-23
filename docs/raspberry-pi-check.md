@@ -20,7 +20,7 @@ Expect a format `'YUYV' (YUYV 4:2:2)` with the size `640x480` in its list. If `/
 sudo apt install -y build-essential bison ruby rake git libvulkan-dev mesa-vulkan-drivers
 W=~/camera-check && mkdir -p $W && cd $W
 git clone --depth 1 --branch 4.0.0 https://github.com/mruby/mruby.git
-git clone --branch yujiteshima/camera-capture-mrbgpu-56 https://github.com/yujiteshima/mruby-gpu-camera.git
+git clone https://github.com/yujiteshima/mruby-gpu-camera.git
 printf '%s\n' \
   "MRuby::Build.new do |conf|" \
   "  conf.toolchain :gcc" \
@@ -47,7 +47,7 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-320 tests, 320 passed, 0 failed
+414 tests, 414 passed, 0 failed
 ALL TESTS PASSED
 ```
 
@@ -166,11 +166,13 @@ The timestamps have run only against the simulated driver so far, where a buffer
 cat > /tmp/color.rb <<'EOF'
 cam = GPU::Camera.open("/dev/video0", 640, 480)
 30.times { cam.read_gray }                          # let the exposure settle
-rgb = cam.read_rgb
-puts "#{rgb.class}, shape #{rgb.shape.inspect}, timestamp from #{cam.timestamp_source.inspect}"
-File.open("/tmp/color.ppm", "wb") do |file|
-  file.write("P6\n#{cam.width} #{cam.height}\n255\n")
-  rgb.to_a.each { |row| file.write(row.flatten.pack("C*")) }
+[:limited, :full].each do |range|
+  rgb = cam.read_rgb(range: range)
+  puts "#{range}: #{rgb.class}, shape #{rgb.shape.inspect}, timestamp from #{cam.timestamp_source.inspect}"
+  File.open("/tmp/#{range}.ppm", "wb") do |file|
+    file.write("P6\n#{cam.width} #{cam.height}\n255\n")
+    rgb.to_a.each { |row| file.write(row.flatten.pack("C*")) }
+  end
 end
 luma = cam.read_gray
 puts "luma: min #{luma.min}, max #{luma.max}"
@@ -181,11 +183,13 @@ $M /tmp/color.rb
 Expect, with other numbers:
 
 ```
-GPU::UInt8, shape [480, 640, 3], timestamp from :driver
+limited: GPU::UInt8, shape [480, 640, 3], timestamp from :driver
+full: GPU::UInt8, shape [480, 640, 3], timestamp from :driver
 luma: min 17, max 233
 ```
 
-- Look at `/tmp/color.ppm` (`ffmpeg -i /tmp/color.ppm /tmp/color.png` turns it into a PNG): red things must be red and blue things blue.
-- The second line shows the camera's range. Run it with something black and a bright lamp in the picture. A `min` near 16 and a `max` near 235 mean limited range, and `min` 0 and `max` 255 full range. `read_rgb` takes every camera as full range, so with limited range the picture is flat ([README.md](../README.md#color) shows how to stretch it). Please report the camera and the two numbers.
+- The last line shows the camera's range. Run it with something black and a bright lamp in the picture. A `min` near 16 and a `max` near 235 mean limited range, and `min` 0 and `max` 255 full range. Give that one to `read_rgb` ([README.md](../README.md#color)).
+- Look at `/tmp/limited.ppm` and `/tmp/full.ppm`, two frames one after the other (`ffmpeg -i /tmp/limited.ppm /tmp/limited.png` turns one into a PNG). In the picture of the camera's own range, black must be black, white must be white, red things red and blue things blue. For a camera that gives limited range, `full.ppm` is the same scene but flat: its black is a dark gray.
+- Please report the camera, the two numbers, and the `Quantization` line of `v4l2-ctl -d /dev/video0 --get-fmt-video`, which is what the driver says about the range.
 
 `read_rgb` has run only against recordings and the simulated driver so far.

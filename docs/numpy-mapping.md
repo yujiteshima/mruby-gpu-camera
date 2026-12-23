@@ -10,7 +10,7 @@ NumPy and CuPy have no camera API. In Python a frame usually comes from OpenCV's
 | `cap.get(cv2.CAP_PROP_FRAME_WIDTH)`<br>`cap.get(cv2.CAP_PROP_FRAME_HEIGHT)` | `cam.width`<br>`cam.height` | The size the driver chose. |
 | `cap.isOpened()` | `!cam.closed?` | `open` raises `GPU::Camera::Error` when it fails; OpenCV returns a capture that is not opened. |
 | `ok, frame = cap.read()`<br>`gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)`<br>`g = cupy.asarray(gray)` | `g = cam.read_gray` | One call. The result is a `GPU::UInt8` of shape `[height, width]`, like the `uint8` array of shape `(height, width)` in Python, and it is already on the GPU. |
-| `ok, frame = cap.read()`<br>`rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)`<br>`g = cupy.asarray(rgb)` | `g = cam.read_rgb` | One call. The result is a `GPU::UInt8` of shape `[height, width, 3]`, like the `uint8` array of shape `(height, width, 3)` in Python, in the order R, G, B. OpenCV's `read()` gives B, G, R, and converts in another range: see [Color](#color). |
+| `ok, frame = cap.read()`<br>`rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)`<br>`g = cupy.asarray(rgb)` | `g = cam.read_rgb(range: :limited)` | One call. The result is a `GPU::UInt8` of shape `[height, width, 3]`, like the `uint8` array of shape `(height, width, 3)` in Python, in the order R, G, B; OpenCV's `read()` gives B, G, R. OpenCV takes a camera's YUYV as limited range, and `read_rgb` does when it is told to. The values are then within 1 of each other where Y is 16 or more: see [Color](#color). |
 | `ok` is `False` | `read_gray` and `read_rgb` return `nil`, or raise | `nil` at the end of a file. A device that delivers no frame raises `GPU::Camera::Error`. |
 | `cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)` | nothing | Both reads always return the newest frame and drop the ones that queued up before it. If the newest is more than three frame periods old, they wait for the next one. |
 | `t = time.clock_gettime(time.CLOCK_MONOTONIC)` just after `cap.read()` | `t = cam.timestamp` | Seconds on `CLOCK_MONOTONIC`. This gem returns the driver's timestamp of the frame, which is earlier than the time of the read by the frame's age. When the driver's timestamp is not on that clock, it returns the clock's reading when the frame was taken from the driver; `cam.timestamp_source` says which (`:driver` or `:host`). |
@@ -28,7 +28,7 @@ NumPy and CuPy have no camera API. In Python a frame usually comes from OpenCV's
 
 ## Color
 
-`read_rgb` converts the camera's YUYV by BT.601 in full range, and rounds to the nearest integer, a half up ([the formula](../README.md#color)). In NumPy, for a frame `yuyv`, a `uint8` array of shape `(height, width, 2)`:
+`read_rgb` converts the camera's YUYV by BT.601, and rounds to the nearest integer, a half up ([the formulas](../README.md#color)). In NumPy, for a frame `yuyv`, a `uint8` array of shape `(height, width, 2)`, `read_rgb` in full range is
 
 ```python
 y = yuyv[:, :, 0].astype(np.int32)
@@ -40,13 +40,26 @@ rgb = np.stack([(2000 * y + 2804 * v + 1000) // 2000,
 rgb = np.clip(rgb, 0, 255).astype(np.uint8)
 ```
 
-These are the bytes that `read_rgb` returns, for every Y, U and V: all 2^24 were compared. The factors are written as fractions of integers (2804 / 2000 is 1.402), because in floating point a few results that are exactly a half round the other way.
+and `read_rgb(range: :limited)`, with the same `y`, `u` and `v`, is
 
-OpenCV has two conversions to compare with. These are the largest differences from `read_rgb` in any of R, G and B, over all 2^24 (OpenCV 5.1.0):
+```python
+y = (y - 16) * (255 / 219)     # float64
+u = u * (255 / 224)
+v = v * (255 / 224)
+rgb = np.stack([y + 1.402 * v,
+                y - (0.202008 * u + 0.419198 * v) / 0.587,
+                y + 1.772 * u], axis=-1)
+rgb = np.clip(np.floor(rgb + 0.5), 0, 255).astype(np.uint8)
+```
 
-| OpenCV | Largest difference | |
-|---|---|---|
-| `cv2.cvtColor(np.dstack([y, v, u]), cv2.COLOR_YCrCb2RGB)`, with `y`, `u` and `v` as `uint8`, before 128 is taken off | 1 | Full range, as here. OpenCV's factors have fewer bits. |
-| `cv2.cvtColor(yuyv, cv2.COLOR_YUV2RGB_YUYV)` | 31 | Limited range: a Y of 16 is black, and one of 235 is white. `cap.read()` converts a V4L2 camera's YUYV with this one, in the order B, G, R. |
+These are the bytes that `read_rgb` returns, for every Y, U and V: all 2^24 were compared, in both ranges. In full range the factors are written as fractions of integers (2804 / 2000 is 1.402), because in floating point a few results that are exactly a half round the other way. No result of limited range is exactly a half, and `float64` rounds every one right. `float32` does not.
 
-So a program that is ported from `cap.read()` gets flatter colors from `read_rgb` when the camera gives limited range. The README shows [how to stretch them](../README.md#color).
+OpenCV has two conversions to compare with. These are the differences from `read_rgb` in the same range, the largest in any of R, G and B, over all 2^24 (OpenCV 5.1.0):
+
+| OpenCV | `read_rgb` | Largest difference | |
+|---|---|---|---|
+| `cv2.cvtColor(yuyv, cv2.COLOR_YUV2RGB_YUYV)` | `range: :limited` | 1 where Y is 16 to 255 | 10.1% of these pixels differ. OpenCV rounds its factors to three decimals, such as 1.164 for 255 / 219. `cap.read()` converts a V4L2 camera's YUYV with this one, in the order B, G, R. |
+| the same | the same | 19 where Y is 0 to 15 | OpenCV takes a Y below 16 as 16. `read_rgb` takes it as it is, blacker than black. For a gray both give 0; the difference shows where U and V bring a color back above 0. |
+| `cv2.cvtColor(np.dstack([y, v, u]), cv2.COLOR_YCrCb2RGB)`, with `y`, `u` and `v` as `uint8`, before 128 is taken off | `range: :full` | 1 | 7.6% of the pixels differ. OpenCV's factors have fewer bits. |
+
+So a program that is ported from `cap.read()` gives `range: :limited`. In full range, which `read_rgb` takes when it is not told, its colors would be up to 31 away from OpenCV's, and flatter.

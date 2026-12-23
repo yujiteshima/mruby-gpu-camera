@@ -3,6 +3,7 @@ true
 0
 16384
 [0, 1, 2, 3]
+[0, 1]
 == read_rgb after a shutdown of the runtime's core, which takes the pipeline with it
 false
 0
@@ -25,8 +26,21 @@ nil
 true
 1
 nil
+== gpu_cam_read_rgb is gpu_cam_read_rgb_range in full range
+true
+[[0, 72, 191], [0, 81, 199], [0, 89, 207], [0, 97, 215], [0, 105, 223], [0, 113, 231], [0, 121, 240], [0, 130, 248]]
+600
+== a range that the core does not have is refused, and uses no frame up
+true
+ArgumentError: GPU::Camera#read_rgb: a color range of 2: it must be 0 (full) or 1 (limited)
+true
+ArgumentError: GPU::Camera#read_rgb: a color range of -1: it must be 0 (full) or 1 (limited)
+0
+600
+[0, 7, 14, 21, 28, 35, 42, 49]
 == the pipeline of read_rgb: given back by gpu_cam_shutdown, and made again by the next read
 [[0, 50, 154], [0, 57, 161], [0, 64, 168], [0, 71, 175], [0, 78, 182], [0, 85, 189], [0, 92, 196], [0, 99, 203]]
+for the other range, 0 more
 1
 1
 true

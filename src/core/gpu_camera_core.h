@@ -28,20 +28,20 @@
  *    as in gpu_core.h; kinds, statuses and flags are long.
  *  - Host memory comes from malloc. Running out of it is GPU_CORE_NO_MEMORY,
  *    which the binding for mruby raises as NoMemoryError, as mrb_malloc did.
- *  - gpu_cam_read_gray() and gpu_cam_read_rgb() create buffers, so the
- *    runtime's collect hook may run inside them. A binding keeps the object
- *    that holds the camera handle in a local variable, in `self` or in an
- *    argument until the call returns. Under the runtime's stress switch, a
- *    binding that breaks this rule has its camera refused every time
- *    (gpu_cam_release()).
- *  - gpu_cam_read_rgb() keeps its pipeline for the next call, and
- *    gpu_cam_shutdown() gives it back.
+ *  - The reads, gpu_cam_read_gray(), gpu_cam_read_rgb() and
+ *    gpu_cam_read_rgb_range(), create buffers, so the runtime's collect hook
+ *    may run inside them. A binding keeps the object that holds the camera
+ *    handle in a local variable, in `self` or in an argument until the call
+ *    returns. Under the runtime's stress switch, a binding that breaks this
+ *    rule has its camera refused every time (gpu_cam_release()).
+ *  - The reads in color keep their pipeline, one for both ranges, for the next
+ *    call, and gpu_cam_shutdown() gives it back.
  *  - Everything runs on one thread.
  *
  * What a binding does on its own: reading Ruby values (an Integer from a
- * Float, the keywords fps: and start:), wrapping a frame in GPU::UInt8 (a
- * class of mruby-gpu-narray), nil at the end of a file, and the Symbols of
- * timestamp_source.
+ * Float, the keywords fps:, start: and range:), wrapping a frame in
+ * GPU::UInt8 (a class of mruby-gpu-narray), nil at the end of a file, and the
+ * Symbols of range: and timestamp_source.
  *
  * This file includes "gpu_core.h", a copy of the runtime's src/core/gpu_core.h
  * kept next to it, because spin gives a package's C no path to another
@@ -63,7 +63,7 @@ extern "C" {
  *
  * The version of this header. The rules are those of GPU_CORE_API_VERSION. */
 #define GPU_CAM_API_VERSION_MAJOR 0
-#define GPU_CAM_API_VERSION_MINOR 2
+#define GPU_CAM_API_VERSION_MINOR 3   /* 0.3: gpu_cam_read_rgb_range() */
 #define GPU_CAM_API_VERSION ((GPU_CAM_API_VERSION_MAJOR << 16) | GPU_CAM_API_VERSION_MINOR)
 
 long gpu_cam_api_version(void);
@@ -75,10 +75,10 @@ long gpu_cam_api_version(void);
  * loads. */
 long gpu_cam_check_core(void);
 
-/* Give back what the core holds on the device: the pipeline of
- * gpu_cam_read_rgb(). Call it before the runtime's core shuts the device
- * down. The next read that needs the pipeline makes it again. The cameras
- * stay as they are. */
+/* Give back what the core holds on the device: the pipeline of the reads in
+ * color. Call it before the runtime's core shuts the device down. The next
+ * read that needs the pipeline makes it again. The cameras stay as they
+ * are. */
 void gpu_cam_shutdown(void);
 
 /* ---- The system ---- */
@@ -180,18 +180,33 @@ long gpu_cam_check_open(const gpu_camera *cam);
  * frame returned. */
 gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam);
 
+/* The range of a frame's Y, U and V: which bytes stand for black, white and
+ * the strongest colors. The caller says which it is: a recording does not, and
+ * the core does not ask the driver. */
+enum gpu_cam_color_range {
+  GPU_CAM_RANGE_FULL = 0,      /* Y is 0 for black and 255 for white */
+  GPU_CAM_RANGE_LIMITED = 1    /* Y is 16 for black and 235 for white, and U and V are 16 to 240 */
+};
+
 /* The next frame's colors, in a new uint8 buffer of [height, width, 3]: the
- * red, green and blue of each pixel, by BT.601 in full range (the formula is
- * in README.md, "Color", and in shader/yuyv_to_rgb.comp). Everything else is
- * as in gpu_cam_read_gray(): which frame it is, its timestamp, the end of a
- * file, and what a failure leaves behind. Each call of either function takes
- * a frame of its own: one of each gives two different frames, not two forms
- * of one.
+ * red, green and blue of each pixel, by BT.601 in `range`, a
+ * gpu_cam_color_range (the formulas are in README.md, "Color", and in
+ * shader/yuyv_to_rgb.comp). Everything else is as in gpu_cam_read_gray():
+ * which frame it is, its timestamp, the end of a file, and what a failure
+ * leaves behind. Each read takes a frame of its own: one in gray and one in
+ * color give two different frames, not two forms of one.
+ *
+ * Any other `range` is GPU_CORE_ARGUMENT, before anything is read: it uses no
+ * frame up. At the end of a file gpu_cam_at_end() is 1 then as well, so a
+ * binding that tells the end by it passes only these two.
  *
  * The GPU does the conversion, and this function does not wait for it. The
  * dispatch is recorded in the runtime's batch, labelled "yuyv_to_rgb", and
  * runs when a result is needed (gpu_core_dispatch()). The frame itself has
  * been copied when this returns: a device has its buffer back. */
+gpu_core_buffer *gpu_cam_read_rgb_range(gpu_camera *cam, long range);
+
+/* gpu_cam_read_rgb_range() of GPU_CAM_RANGE_FULL. */
 gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam);
 
 /* 1 when the camera is an open file whose frames have all been read, so
@@ -220,7 +235,7 @@ enum gpu_cam_time_source {
 
 long gpu_cam_timestamp_source(const gpu_camera *cam);
 
-/* When the last frame returned, by either read, was captured: seconds on
+/* When the last frame returned, by any read, was captured: seconds on
  * CLOCK_MONOTONIC for a device, start + n / fps for a recording. NaN while
  * the source is GPU_CAM_TIME_NONE. */
 double gpu_cam_timestamp(const gpu_camera *cam);
