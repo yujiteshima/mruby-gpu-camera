@@ -55,6 +55,22 @@ puts GPU::CamNative::GPU_CAM_MAX_EXTENT
 puts [GPU::CamNative::GPU_CAM_TIME_NONE, GPU::CamNative::GPU_CAM_TIME_DRIVER,
       GPU::CamNative::GPU_CAM_TIME_HOST, GPU::CamNative::GPU_CAM_TIME_FPS].inspect
 
+puts "== read_rgb after a shutdown of the runtime's core, which takes the pipeline with it"
+# This comes before the program's first array, and releases its frame by hand:
+# a buffer must not outlive its device and be released on the next one, and
+# only the collector knows when an array's buffer goes.
+early = GPU::CamNative.gpu_cam_open_file(path, 8, 4, 16, 0, 0.0, 0.0)
+frame = GPU::CamNative.gpu_cam_read_rgb(early)
+puts frame.nil?
+GPU::Native.gpu_core_buffer_release(frame)
+GPU::NANative.gpu_na_shutdown
+GPU::Native.gpu_core_shutdown
+puts GPU::Native.gpu_core_ready
+puts GPU::CamNative.gpu_cam_rewind(early)
+puts GPU::NArray.wrap(GPU::UInt8, GPU::CamNative.gpu_cam_read_rgb(early)).to_a[2].inspect
+puts GPU::Native.gpu_core_ready
+GPU::CamNative.gpu_cam_release(early)
+
 puts "== a camera that the core opened"
 handle = GPU::CamNative.gpu_cam_open_file(path, 8, 4, 16, 1, 10.0, 0.5)
 cam = GPU::Camera.wrap(GPU::Camera, handle)
@@ -70,6 +86,24 @@ puts GPU::CamNative.gpu_cam_at_end(handle)
 puts GPU::CamNative.gpu_cam_read_gray(handle).nil?
 puts GPU::CamNative.gpu_cam_at_end(handle)
 puts cam.read_gray.inspect
+
+puts "== the same for gpu_cam_read_rgb"
+puts GPU::CamNative.gpu_cam_read_rgb(handle).nil?
+puts GPU::CamNative.gpu_cam_at_end(handle)
+puts cam.read_rgb.inspect
+
+puts "== the pipeline of read_rgb: given back by gpu_cam_shutdown, and made again by the next read"
+cam.rewind
+colors = cam.read_rgb.to_a[2].inspect
+puts colors
+held = GPU::Native.gpu_core_pipeline_count
+GPU::CamNative.gpu_cam_shutdown
+puts held - GPU::Native.gpu_core_pipeline_count
+GPU::CamNative.gpu_cam_shutdown    # nothing is left to give back
+puts held - GPU::Native.gpu_core_pipeline_count
+cam.rewind
+puts cam.read_rgb.to_a[2].inspect == colors
+puts held - GPU::Native.gpu_core_pipeline_count
 
 puts "== a failure of the core, raised by wrap"
 puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(missing, 8, 4, 16, 0, 0.0, 0.0)) }

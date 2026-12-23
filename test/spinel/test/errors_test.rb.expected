@@ -74,20 +74,25 @@ GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_errors.yuyv: 128 bytes is 
 nil
 == a file that shrinks while it is open
 GPU::Camera::Error: GPU::Camera#read_gray: the file ended after 0 of the 64 bytes of frame 0; it was 2 frames long when it was opened
+GPU::Camera::Error: GPU::Camera#read_rgb: the file ended after 0 of the 64 bytes of frame 0; it was 2 frames long when it was opened
 nil
 GPU::Camera::Error: GPU::Camera#read_gray: the file ended after 10 of the 64 bytes of frame 0; it was 2 frames long when it was opened
+GPU::Camera::Error: GPU::Camera#read_rgb: the file ended after 10 of the 64 bytes of frame 0; it was 2 frames long when it was opened
 it grows again: frame 0 was not used up
 [0, 7, 14, 21, 28, 35, 42, 49]
 0
 [29, 36, 43, 50, 57, 64, 71, 78]
 100
 nil
+nil
 == a closed camera
+GPU::Camera::Error: the camera is closed
 GPU::Camera::Error: the camera is closed
 GPU::Camera::Error: the camera is closed
 nil
 [true, 8, 4]
 == objects without a camera
+TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)
 TypeError: uninitialized GPU::Camera (expected GPU::Camera)

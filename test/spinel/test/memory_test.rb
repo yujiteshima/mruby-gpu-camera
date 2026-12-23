@@ -1,9 +1,10 @@
 # Cameras and frames that nothing holds give back what they hold: a camera its
 # file, when its object is collected; a frame its buffer, when the runtime's
-# core collects because the buffers have grown by GPU.gc_threshold. Every frame
-# is checked while the collections run. mruby runs this program too and must
-# print the same bytes, so it prints what both forms must agree on, not the
-# counts that their collectors decide (README.md in test/spinel).
+# core collects because the buffers have grown by GPU.gc_threshold; and
+# read_rgb the buffer it uploads with. Every frame is checked while the
+# collections run. mruby runs this program too and must print the same bytes,
+# so it prints what both forms must agree on, not the counts that their
+# collectors decide (README.md in test/spinel).
 require "gpu_camera" if RUBY_ENGINE == "spinel"
 
 def check
@@ -134,6 +135,29 @@ while n < 2000
 end
 puts "wrong frames: #{wrong}"
 puts "most frames alive, beyond those before: under 100: #{most - start < 100}"
+
+puts "== 500 color frames from it, each made with a second buffer that is given back"
+cam.rewind
+wrong = 0
+most = 0
+t = 0
+n = 0
+while n < 500
+  frame = cam.read_rgb
+  if frame.nil?
+    cam.rewind
+    t = 0
+    frame = cam.read_rgb
+  end
+  # U is 200, so the blue of every pixel is Y + 1.772 * 72, which is Y + 127.6.
+  wrong += 1 if frame.to_a[1][2][2] != 2 * 7 + 1 * 13 + t * 29 + 128
+  alive = GPU.memory[:buffers]
+  most = alive if alive > most
+  t += 1
+  n += 1
+end
+puts "wrong frames: #{wrong}"
+puts "most buffers alive, beyond those before: under 100: #{most - start < 100}"
 
 puts "== a frame outlives its camera"
 cam = GPU::Camera.open_file(path, 8, 4)

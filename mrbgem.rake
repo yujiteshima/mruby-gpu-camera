@@ -2,7 +2,7 @@ MRuby::Gem::Specification.new('mruby-gpu-camera') do |spec|
   spec.license = 'MIT'
   spec.authors = 'Yuji Teshima'
   spec.version = '0.1.0'
-  spec.summary = 'Camera frames as GPU arrays for mruby: V4L2 capture, luma of YUYV as GPU::UInt8'
+  spec.summary = 'Camera frames as GPU arrays for mruby: V4L2 capture, luma or RGB of YUYV as GPU::UInt8'
 
   # A frame is a buffer of mruby-gpu-runtime (gpu_runtime.h), wrapped as a
   # GPU::UInt8 of mruby-gpu-narray. Neither gem is on mgem-list yet, so they
@@ -17,11 +17,14 @@ MRuby::Gem::Specification.new('mruby-gpu-camera') do |spec|
   # for mruby is src/camera.c. mruby compiles only src/*.c by itself, so the
   # core's files are added here. src/core/ also holds a copy of the runtime's
   # gpu_core.h, which the core includes from beside it, and which
-  # .github/workflows/header-copies.yml compares with the runtime's.
+  # .github/workflows/header-copies.yml compares with the runtime's. The
+  # shader of read_rgb is committed as SPIR-V, in src/core/shader/, so the
+  # build runs no shader compiler (shader/Makefile).
   #
   # src/core/ is exported as well. test/capi builds the capture code, the
   # clock and src/camera.c a second time over a simulated driver, and finds
-  # src/core/v4l2_capture.c, frame_time.c and yuyv_luma.h through it.
+  # src/core/v4l2_capture.c, frame_time.c, yuyv_luma.h and yuyv_rgb.h through
+  # it.
   spec.cc.include_paths << File.join(dir, 'src/core')
   spec.objs += Dir.glob(File.join(dir, 'src/core/*.c')).map do |f|
     objfile(f.relative_path_from(dir).pathmap("#{build_dir}/%X"))

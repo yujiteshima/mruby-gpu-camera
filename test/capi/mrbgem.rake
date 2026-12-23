@@ -24,7 +24,8 @@ MRuby::Gem::Specification.new('mruby-gpu-camera-capi-test') do |spec|
   # core, src/core/, which that gem exports: yuyv_luma.h for the benchmark,
   # and v4l2_capture.c and frame_time.c, built a second time too
   # (src/sim_capture.c, src/sim_frame_time.c). Those sources include
-  # sim_videodev2.h, which is in this gem's own src.
+  # sim_videodev2.h, which is in this gem's own src. The conversion to RGB
+  # (yuyv_rgb.c) is not built again: the camera gem's is called.
   here = File.dirname(File.expand_path(__FILE__))
   spec.cc.include_paths << File.expand_path('../../src', here)
   spec.cc.include_paths << File.join(here, 'src')

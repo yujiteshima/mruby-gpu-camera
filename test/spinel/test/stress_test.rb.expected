@@ -13,7 +13,16 @@ GPU::Camera::Error: the camera was used after it was released
 -1
 GPU::Camera::Error: the camera was used after it was released
 released twice: ignored
+== nor does read_rgb read from one: the first of its two buffers collects it
+true
+0
+GPU::Camera::Error: the camera was used after it was released
+true
+GPU::Camera::Error: the camera was used after it was released
 == the camera that is held reads on
-[29, 36, 43, 50, 57, 64, 71, 78]
+[[0, 53, 157], [0, 60, 164], [0, 67, 171], [0, 74, 178], [0, 81, 185], [0, 88, 192], [0, 95, 199], [0, 102, 206]]
 nil
+nil
+[13, 20, 27, 34, 41, 48, 55, 62]
+[[0, 66, 170], [0, 73, 177], [0, 80, 184], [0, 87, 191], [0, 94, 198], [0, 101, 205], [0, 108, 212], [0, 115, 219]]
 done

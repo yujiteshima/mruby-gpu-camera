@@ -1,0 +1,79 @@
+#version 450
+
+// yuyv_to_rgb: a YUYV frame -> its RGB bytes, by BT.601 in full range.
+//
+//   R = Y                             + 1.402 (V - 128)
+//   G = Y - 0.202008/0.587 (U - 128)  - 0.419198/0.587 (V - 128)
+//   B = Y + 1.772 (U - 128)
+//
+// each rounded to the nearest integer, a half up, and clamped to 0..255.
+// (0.202008 is 0.114 * 1.772 and 0.419198 is 0.299 * 1.402; the two factors
+// of G are about 0.344136 and 0.714136.)
+//
+// The arithmetic is on integers, so every device gives the same bytes, and
+// they are the bytes of the formula above for every Y, U and V: see BITS.
+//
+// YUYV packs two pixels into four bytes, Y0 U Y1 V, which is one word of the
+// input; the two share U and V. The host uploads the rows without their
+// padding (src/core/yuyv_rgb.h), and a row has an even number of pixels, so
+// the frame is one run of pairs, and where a row starts does not matter here.
+//
+// One invocation handles four pixels: two words of the input, and exactly
+// three words of the output (12 bytes). So no two invocations write the same
+// word, whatever the width is, and the uint8 output needs no 8-bit storage
+// access.
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) readonly  buffer Src { uint src[]; };  // Y0 | U << 8 | Y1 << 16 | V << 24
+layout(set = 0, binding = 1) writeonly buffer Dst { uint dst[]; };  // 3 bytes for each pixel, as words
+
+layout(push_constant) uniform PushConstants {
+    uint pixels;   // of the frame: an even number
+    uint row;      // invocations in one row of the dispatch, which has more rows
+                   // than one when a frame needs more workgroups than fit in x
+} pc;
+
+// The factors, times 2^22 and rounded. A product stays below 2^30, so the
+// sums fit in 32 bits. With 22 bits the rounding of the factors moves no
+// result, except where the formula gives exactly a half: 1.772 * -125 is
+// -221.5. ROUND is a half and a little more (64 / 2^22), which brings those
+// back up and is too little to move any other. Checked for all 2^24 inputs.
+const int BITS  = 22;
+const int ROUND = (1 << (BITS - 1)) + 64;
+const int R_V   = 5880414;   // 1.402
+const int G_U   = 1443412;   // 0.202008 / 0.587
+const int G_V   = 2995305;   // 0.419198 / 0.587
+const int B_U   = 7432307;   // 1.772
+
+// The two pixels of one word, each as r | g << 8 | b << 16.
+uvec2 rgb(uint yuyv) {
+    ivec2 y = ivec2(yuyv & 0xffu, (yuyv >> 16) & 0xffu);
+    int   u = int((yuyv >> 8) & 0xffu) - 128;
+    int   v = int(yuyv >> 24) - 128;
+
+    // >> of a negative int keeps the sign, so it rounds down.
+    ivec2 r = clamp(y + ((R_V * v + ROUND) >> BITS), 0, 255);
+    ivec2 g = clamp(y + ((ROUND - G_U * u - G_V * v) >> BITS), 0, 255);
+    ivec2 b = clamp(y + ((B_U * u + ROUND) >> BITS), 0, 255);
+    return uvec2(r | (g << 8) | (b << 16));
+}
+
+void main() {
+    // Pixels 4q .. 4q+3, input words 2q and 2q+1, output words 3q .. 3q+2.
+    uint q = gl_GlobalInvocationID.y * pc.row + gl_GlobalInvocationID.x;
+    uint p = q * 4u;
+    if (p >= pc.pixels) return;
+
+    // The last invocation has one pair when the frame has 4n + 2 pixels. Its
+    // six bytes end in the middle of the second word, and the buffer's memory
+    // is a whole number of words.
+    bool  four = p + 2u < pc.pixels;
+    uvec2 c01  = rgb(src[q * 2u]);
+    uvec2 c23  = four ? rgb(src[q * 2u + 1u]) : uvec2(0u);
+
+    // Bytes r0 g0 b0 r1 | g1 b1 r2 g2 | b2 r3 g3 b3.
+    dst[q * 3u]      = c01.x | (c01.y << 24);
+    dst[q * 3u + 1u] = (c01.y >> 8) | (c23.x << 16);
+    if (four) dst[q * 3u + 2u] = (c23.x >> 16) | (c23.y << 8);
+}

@@ -4,6 +4,16 @@ All notable changes to `mruby-gpu-camera` are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Color frames** ([#14](https://github.com/yujiteshima/mruby-gpu-camera/pull/14)):
+  - `cam.read_rgb`, for mruby and for Spinel: the next frame as a `GPU::UInt8` of shape `[height, width, 3]` (red, green, blue), from devices and from files, with the timestamps, the errors and the end of file of `read_gray`.
+  - The GPU converts the YUYV by BT.601 in full range (`shader/yuyv_to_rgb.comp`), in integers, without 8-bit storage. The dispatch waits in the deferred batch, labelled `yuyv_to_rgb`.
+  - Core API 0.2: `gpu_cam_read_rgb` and `gpu_cam_shutdown`.
+  - CI makes the SPIR-V again from its source, compares it with the commit and runs `spirv-val` on it.
+
 ## [0.1.0] - Unreleased
 
 First release of `mruby-gpu-camera` (version `0.1.0` in `mrbgem.rake` and `spin.toml`; tag `v0.1.0` will be created after this release PR merges).
