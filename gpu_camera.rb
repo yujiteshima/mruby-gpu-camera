@@ -19,9 +19,9 @@
 # - A handle is a :ptr. It lives in an instance variable or a local, never in
 #   an Array or a Hash of mixed values.
 # - A camera whose handle is passed to a core function is held in a local, in
-#   self or in an argument until the call returns: gpu_cam_read_gray() makes a
-#   buffer, so the runtime's core may run the collect hook inside it, and the
-#   camera's finalizer must not free the camera then.
+#   self or in an argument until the call returns: gpu_cam_read_gray() and
+#   gpu_cam_read_rgb() make buffers, so the runtime's core may run the collect
+#   hook inside them, and the camera's finalizer must not free the camera then.
 # - A class defines initialize, never self.new. GPU::Camera defines neither: a
 #   camera is made by open or open_file.
 # - An ffi_func is called through its module, spelled out:
@@ -36,9 +36,10 @@ module GPU
   # gpu_core_buffer *.
   module CamNative
     # The version of gpu_camera_core.h that this file was written against.
-    ffi_const :GPU_CAM_API_VERSION, 1    # (0 << 16) | 1
+    ffi_const :GPU_CAM_API_VERSION, 2    # (0 << 16) | 2
     ffi_func :gpu_cam_api_version, [], :long
     ffi_func :gpu_cam_check_core,  [], :long
+    ffi_func :gpu_cam_shutdown,    [], :void
 
     # The system
     ffi_func :gpu_cam_has_v4l2, [], :long
@@ -57,6 +58,7 @@ module GPU
     # Reading
     ffi_func :gpu_cam_check_open, [:ptr], :long
     ffi_func :gpu_cam_read_gray,  [:ptr], :ptr
+    ffi_func :gpu_cam_read_rgb,   [:ptr], :ptr
     ffi_func :gpu_cam_at_end,     [:ptr], :long
     ffi_func :gpu_cam_rewind,     [:ptr], :long
 
@@ -81,7 +83,8 @@ module GPU
   GPU.raise_last if GPU::CamNative.gpu_cam_check_core != 0
 
   # Frames from a V4L2 device or from a file of raw YUYV frames, as GPU::UInt8
-  # arrays of their luma (src/camera.c has the same methods for mruby).
+  # arrays of their luma or of their colors (src/camera.c has the same methods
+  # for mruby).
   class Camera
     # A device or a file that cannot be opened or read: the core's
     # GPU_CORE_CAMERA, which GPU.raise_last raises as this class.
@@ -197,10 +200,23 @@ module GPU
       GPU::NArray.wrap(GPU::UInt8, frame)
     end
 
-    # #timestamp: when the frame of the last read_gray was captured, in seconds
-    # on CLOCK_MONOTONIC for a device, start + n / fps for a recording; nil
-    # before the first frame and for a recording without fps. Still known
-    # after close.
+    # #read_rgb: the next frame's colors, a GPU::UInt8 of [height, width, 3],
+    # or nil after the last frame of a file. The rest is as in read_gray.
+    def read_rgb
+      h = checked_handle
+      GPU.raise_last if GPU::CamNative.gpu_cam_check_open(h) != 0
+      frame = GPU::CamNative.gpu_cam_read_rgb(h)
+      if frame.nil?
+        return nil if GPU::CamNative.gpu_cam_at_end(h) != 0
+        GPU.raise_last
+      end
+      GPU::NArray.wrap(GPU::UInt8, frame)
+    end
+
+    # #timestamp: when the last frame returned, by read_gray or read_rgb, was
+    # captured, in seconds on CLOCK_MONOTONIC for a device, start + n / fps for
+    # a recording; nil before the first frame and for a recording without fps.
+    # Still known after close.
     def timestamp
       h = checked_handle
       return nil if GPU::CamNative.gpu_cam_timestamp_source(h) == GPU::CamNative::GPU_CAM_TIME_NONE
@@ -296,4 +312,10 @@ module GPU
       n >= -9223372036854775807 - 1 && n <= 9223372036854775807
     end
   end
+
+  # Spinel runs no final functions of gems, as mruby does. The core gives the
+  # pipeline of read_rgb back here, while there is a device: at_exit runs the
+  # blocks in the reverse order of their registration, so this runs before
+  # gpu_narray.rb's and gpu_runtime.rb's, which shuts the device down.
+  at_exit { GPU::CamNative.gpu_cam_shutdown }
 end

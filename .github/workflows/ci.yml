@@ -57,10 +57,10 @@ env:
   # - A file whose name ends in .spv is a SPIR-V binary.
   # - Any other file is a C header with one embedded module, as
   #   `glslangValidator --vn` writes it: the job takes every 0x........ word in
-  #   it, in order. This gem has no shader.
+  #   it, in order. Here, that is the shader of read_rgb.
   #
   # Leave it empty (SPIRV_FILES: '') when the repository ships no SPIR-V.
-  SPIRV_FILES: ''
+  SPIRV_FILES: src/core/shader/*_spv.h
 
   # What spirv-val validates against (its --target-env). The runtime asks for
   # Vulkan 1.1.
@@ -77,7 +77,7 @@ env:
   #
   # Leave it empty (SHADER_BUILD: '') when the SPIR-V has no source in the
   # repository. The job then only runs spirv-val.
-  SHADER_BUILD: ''
+  SHADER_BUILD: make -C shader
 
   # The glslang release that SHADER_BUILD runs with: a release of
   # https://github.com/KhronosGroup/glslang, and the sha256 of its
@@ -129,14 +129,15 @@ env:
   # defines in mruby if SPIN_TEST_DIR defines the same in Ruby for Spinel.
   # With GC_STRESS 'true' they run once more, with GPU_CORE_GC_STRESS=1 (a
   # step that this gem adds to the runtime's template). Here, every program
-  # of test/spinel/test but binding_test.rb, which uses what only the binding
-  # for Spinel has.
+  # of test/spinel/test but binding_test.rb and stress_test.rb, which use what
+  # only the binding for Spinel has.
   #
   # Leave it empty (TWIN_TESTS: '') when there are none.
   TWIN_TESTS: >-
     test/spinel/test/frames_test.rb
     test/spinel/test/errors_test.rb
     test/spinel/test/memory_test.rb
+    test/spinel/test/rgb_test.rb
 
   # Whether the tests run once more with GPU_CORE_GC_STRESS=1, which makes the
   # core collect before every creation of a buffer (docs/spinel.md, section

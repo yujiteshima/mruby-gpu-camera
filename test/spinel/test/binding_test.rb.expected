@@ -15,6 +15,20 @@ GPU::Camera
 true
 1
 nil
+== the same for gpu_cam_read_rgb
+true
+1
+nil
+== the pipeline of read_rgb: given back by gpu_cam_shutdown, and made again by the next read
+[[0, 50, 154], [0, 57, 161], [0, 64, 168], [0, 71, 175], [0, 78, 182], [0, 85, 189], [0, 92, 196], [0, 99, 203]]
+1
+1
+true
+0
+0
+true
+[29, 36, 43, 50, 57, 64, 71, 78]
+1
 == a failure of the core, raised by wrap
 GPU::Camera::Error: GPU::Camera.open_file: tmp_spinel_missing.yuyv: No such file or directory
 ArgumentError: a frame of 7x4: YUYV needs an even width

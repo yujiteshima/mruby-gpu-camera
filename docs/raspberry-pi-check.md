@@ -47,7 +47,7 @@ Expect:
 device: V3D 7.1.10.2 (Vulkan)
 V4L2: built in
 
-216 tests, 216 passed, 0 failed
+320 tests, 320 passed, 0 failed
 ALL TESTS PASSED
 ```
 
@@ -159,3 +159,33 @@ the timestamps come from: :driver
 - The steps are the frame period, 33.3 ms at 30 frames/s, each within a millisecond or so of it. This loop does nothing between reads, so no frame is skipped.
 
 The timestamps have run only against the simulated driver so far, where a buffer is stamped with the start of its frame; this step is their first run with a camera.
+
+## 10. Color
+
+```sh
+cat > /tmp/color.rb <<'EOF'
+cam = GPU::Camera.open("/dev/video0", 640, 480)
+30.times { cam.read_gray }                          # let the exposure settle
+rgb = cam.read_rgb
+puts "#{rgb.class}, shape #{rgb.shape.inspect}, timestamp from #{cam.timestamp_source.inspect}"
+File.open("/tmp/color.ppm", "wb") do |file|
+  file.write("P6\n#{cam.width} #{cam.height}\n255\n")
+  rgb.to_a.each { |row| file.write(row.flatten.pack("C*")) }
+end
+luma = cam.read_gray
+puts "luma: min #{luma.min}, max #{luma.max}"
+EOF
+$M /tmp/color.rb
+```
+
+Expect, with other numbers:
+
+```
+GPU::UInt8, shape [480, 640, 3], timestamp from :driver
+luma: min 17, max 233
+```
+
+- Look at `/tmp/color.ppm` (`ffmpeg -i /tmp/color.ppm /tmp/color.png` turns it into a PNG): red things must be red and blue things blue.
+- The second line shows the camera's range. Run it with something black and a bright lamp in the picture. A `min` near 16 and a `max` near 235 mean limited range, and `min` 0 and `max` 255 full range. `read_rgb` takes every camera as full range, so with limited range the picture is flat ([README.md](../README.md#color) shows how to stretch it). Please report the camera and the two numbers.
+
+`read_rgb` has run only against recordings and the simulated driver so far.

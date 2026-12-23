@@ -6,21 +6,22 @@
  *   GPU::Camera.v4l2?                           -> true or false
  *   GPU::Camera.now                             -> Float: CLOCK_MONOTONIC, in seconds
  *   cam.read_gray  -> GPU::UInt8 of shape [height, width], or nil after the last frame of a file
- *   cam.timestamp  -> Float: when the frame of the last read_gray was captured, on that clock; or nil
+ *   cam.read_rgb   -> GPU::UInt8 of shape [height, width, 3], or nil after the last frame of a file
+ *   cam.timestamp  -> Float: when the last frame returned was captured, on that clock; or nil
  *   cam.timestamp_source -> :driver, :host or :fps: where that time comes from; or nil
  *   cam.width, cam.height, cam.rewind, cam.close, cam.closed?
  *
  * What a method does is the core's (src/core/, gpu_camera_core.h): opening a
- * device or a file, reading a frame's luma into a new buffer, the times, and
- * every check and message about a device, a file, a size or a time. What is
- * here needs mruby: reading the arguments and the keywords fps: and start:,
- * the class GPU::UInt8 that a frame is wrapped in, nil at the end of a file,
- * the Symbols of timestamp_source, and raising what the core reports, with
- * gpu_mrb_raise_last().
+ * device or a file, reading a frame's luma or its colors into a new buffer,
+ * the times, and every check and message about a device, a file, a size or a
+ * time. What is here needs mruby: reading the arguments and the keywords fps:
+ * and start:, the class GPU::UInt8 that a frame is wrapped in, nil at the end
+ * of a file, the Symbols of timestamp_source, and raising what the core
+ * reports, with gpu_mrb_raise_last().
  *
- * read_gray makes a buffer in the core, and the runtime's core may then run
- * a GC to make room. gpu_mrb_collect_for() names the state it runs on. The
- * camera passed to the core is `self`, which the GC sees.
+ * read_gray and read_rgb make buffers in the core, and the runtime's core may
+ * then run a GC to make room. gpu_mrb_collect_for() names the state it runs
+ * on. The camera passed to the core is `self`, which the GC sees.
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L   /* as in the core, which the simulated build includes */
@@ -39,11 +40,13 @@
  * is tested without a camera, on every system. That build takes the core's
  * camera code in as well, under the names below, so that it calls the
  * simulated capture code and clock; the core that GPU::Camera calls is not
- * touched. A function added to gpu_camera_core.h is added here too, or the
- * build with test/capi links it twice. */
+ * touched. The conversion to RGB (yuyv_rgb.c) is not built again: both use
+ * the same one. A function added to gpu_camera_core.h is added here too, or
+ * the build with test/capi links it twice. */
 #ifdef CAMERA_V4L2_SIMULATED
 #define gpu_cam_api_version      sim_gpu_cam_api_version
 #define gpu_cam_check_core       sim_gpu_cam_check_core
+#define gpu_cam_shutdown         sim_gpu_cam_shutdown
 #define gpu_cam_has_v4l2         sim_gpu_cam_has_v4l2
 #define gpu_cam_now              sim_gpu_cam_now
 #define gpu_cam_check_size       sim_gpu_cam_check_size
@@ -55,6 +58,7 @@
 #define gpu_cam_open_file        sim_gpu_cam_open_file
 #define gpu_cam_check_open       sim_gpu_cam_check_open
 #define gpu_cam_read_gray        sim_gpu_cam_read_gray
+#define gpu_cam_read_rgb         sim_gpu_cam_read_rgb
 #define gpu_cam_at_end           sim_gpu_cam_at_end
 #define gpu_cam_rewind           sim_gpu_cam_rewind
 #define gpu_cam_width            sim_gpu_cam_width
@@ -198,17 +202,18 @@ static mrb_value camera_s_now(mrb_state *mrb, mrb_value klass) {
 }
 
 /* ---- cam.read_gray -> GPU::UInt8 [height, width], or nil ----
+ * ---- cam.read_rgb  -> GPU::UInt8 [height, width, 3], or nil ----
  *
  * Whatever raises here leaves the source as it was: a file stays at the same
  * frame, and a device has every buffer back. The timestamp changes only when
  * a frame is returned. A closed camera is refused before GPU::UInt8 is
- * looked at, as it always was. */
-static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
+ * looked at, as it always was. `read` is the core's function. */
+static mrb_value camera_read(mrb_state *mrb, mrb_value self, gpu_core_buffer *(*read)(gpu_camera *)) {
   gpu_camera *cam = camera_get(mrb, self);
   if (gpu_cam_check_open(cam) != 0) gpu_mrb_raise_last(mrb);
   struct RClass *klass = uint8_class(mrb);
   gpu_mrb_collect_for(mrb);
-  gpu_core_buffer *buf = gpu_cam_read_gray(cam);
+  gpu_core_buffer *buf = read(cam);
   if (!buf) {
     if (gpu_cam_at_end(cam)) return mrb_nil_value();
     gpu_mrb_raise_last(mrb);
@@ -216,12 +221,20 @@ static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
   return gpu_rt_buffer_wrap(mrb, klass, buf);   /* the GC owns it now */
 }
 
+static mrb_value camera_read_gray(mrb_state *mrb, mrb_value self) {
+  return camera_read(mrb, self, gpu_cam_read_gray);
+}
+
+static mrb_value camera_read_rgb(mrb_state *mrb, mrb_value self) {
+  return camera_read(mrb, self, gpu_cam_read_rgb);
+}
+
 /* ---- cam.timestamp -> Float, or nil ----
  *
- * When the frame that the last read_gray returned was captured: seconds on
- * CLOCK_MONOTONIC for a device, start + n / fps for a recording. nil before
- * the first frame, and for a recording that was opened without fps. Like the
- * size, it is still known after close. */
+ * When the last frame returned, by read_gray or read_rgb, was captured:
+ * seconds on CLOCK_MONOTONIC for a device, start + n / fps for a recording.
+ * nil before the first frame, and for a recording that was opened without
+ * fps. Like the size, it is still known after close. */
 static mrb_value camera_timestamp(mrb_state *mrb, mrb_value self) {
   gpu_camera *cam = camera_get(mrb, self);
   if (gpu_cam_timestamp_source(cam) == GPU_CAM_TIME_NONE) return mrb_nil_value();
@@ -297,6 +310,7 @@ void mrb_mruby_gpu_camera_gem_init(mrb_state *mrb) {
   mrb_define_class_method(mrb, cam, "now",       camera_s_now,       MRB_ARGS_NONE());
 
   mrb_define_method(mrb, cam, "read_gray", camera_read_gray, MRB_ARGS_NONE());
+  mrb_define_method(mrb, cam, "read_rgb",  camera_read_rgb,  MRB_ARGS_NONE());
   mrb_define_method(mrb, cam, "timestamp", camera_timestamp, MRB_ARGS_NONE());
   mrb_define_method(mrb, cam, "timestamp_source", camera_timestamp_source, MRB_ARGS_NONE());
   mrb_define_method(mrb, cam, "width",     camera_width,     MRB_ARGS_NONE());
@@ -306,6 +320,10 @@ void mrb_mruby_gpu_camera_gem_init(mrb_state *mrb) {
   mrb_define_method(mrb, cam, "closed?",   camera_closed_p,  MRB_ARGS_NONE());
 }
 
+/* mruby runs gem finals in reverse dependency order, so this runs before
+ * mruby-gpu-runtime's final, which drops the batch and tears the device
+ * down: the core gives its pipeline back while there is a device. */
 void mrb_mruby_gpu_camera_gem_final(mrb_state *mrb) {
   (void)mrb;
+  gpu_cam_shutdown();
 }

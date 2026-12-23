@@ -71,6 +71,32 @@ puts GPU::CamNative.gpu_cam_read_gray(handle).nil?
 puts GPU::CamNative.gpu_cam_at_end(handle)
 puts cam.read_gray.inspect
 
+puts "== the same for gpu_cam_read_rgb"
+puts GPU::CamNative.gpu_cam_read_rgb(handle).nil?
+puts GPU::CamNative.gpu_cam_at_end(handle)
+puts cam.read_rgb.inspect
+
+puts "== the pipeline of read_rgb: given back by gpu_cam_shutdown, and made again by the next read"
+cam.rewind
+colors = cam.read_rgb.to_a[2].inspect
+puts colors
+held = GPU::Native.gpu_core_pipeline_count
+GPU::CamNative.gpu_cam_shutdown
+puts held - GPU::Native.gpu_core_pipeline_count
+GPU::CamNative.gpu_cam_shutdown    # nothing is left to give back
+puts held - GPU::Native.gpu_core_pipeline_count
+cam.rewind
+puts cam.read_rgb.to_a[2].inspect == colors
+puts held - GPU::Native.gpu_core_pipeline_count
+# The device goes while the core still holds the pipeline, and comes back.
+GPU::NANative.gpu_na_shutdown
+GPU::Native.gpu_core_shutdown
+puts GPU::Native.gpu_core_start
+cam.rewind
+puts cam.read_rgb.to_a[2].inspect == colors
+puts cam.read_gray.to_a[0].inspect
+puts GPU::CamNative.gpu_cam_at_end(handle)
+
 puts "== a failure of the core, raised by wrap"
 puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(missing, 8, 4, 16, 0, 0.0, 0.0)) }
 puts error_of { GPU::Camera.wrap(GPU::Camera, GPU::CamNative.gpu_cam_open_file(path, 7, 4, 16, 0, 0.0, 0.0)) }

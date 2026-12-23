@@ -12,9 +12,9 @@
  *    gpu_cam_open_file() make one, and gpu_cam_release() frees it.
  *    gpu_cam_close() stops it reading and keeps the handle, so its size and
  *    its last timestamp can still be read.
- *  - A frame is a new buffer of the runtime's core: uint8, [height, width],
- *    usable as a storage buffer. The caller owns it
- *    (gpu_core_buffer_release()).
+ *  - A frame is a new buffer of the runtime's core: uint8, [height, width]
+ *    for its luma or [height, width, 3] for its colors, usable as a storage
+ *    buffer. The caller owns it (gpu_core_buffer_release()).
  *  - A function that makes something returns it, or NULL. A function that
  *    does something else returns 0, or -1; gpu_cam_now() and
  *    gpu_cam_timestamp(), which return a time, return NaN instead. The
@@ -28,11 +28,14 @@
  *    as in gpu_core.h; kinds, statuses and flags are long.
  *  - Host memory comes from malloc. Running out of it is GPU_CORE_NO_MEMORY,
  *    which the binding for mruby raises as NoMemoryError, as mrb_malloc did.
- *  - gpu_cam_read_gray() creates a buffer, so the runtime's collect hook may
- *    run inside it. A binding keeps the object that holds the camera handle
- *    in a local variable, in `self` or in an argument until the call returns.
- *    Under the runtime's stress switch, a binding that breaks this rule has
- *    its camera refused every time (gpu_cam_release()).
+ *  - gpu_cam_read_gray() and gpu_cam_read_rgb() create buffers, so the
+ *    runtime's collect hook may run inside them. A binding keeps the object
+ *    that holds the camera handle in a local variable, in `self` or in an
+ *    argument until the call returns. Under the runtime's stress switch, a
+ *    binding that breaks this rule has its camera refused every time
+ *    (gpu_cam_release()).
+ *  - gpu_cam_read_rgb() keeps its pipeline for the next call, and
+ *    gpu_cam_shutdown() gives it back.
  *  - Everything runs on one thread.
  *
  * What a binding does on its own: reading Ruby values (an Integer from a
@@ -60,7 +63,7 @@ extern "C" {
  *
  * The version of this header. The rules are those of GPU_CORE_API_VERSION. */
 #define GPU_CAM_API_VERSION_MAJOR 0
-#define GPU_CAM_API_VERSION_MINOR 1
+#define GPU_CAM_API_VERSION_MINOR 2
 #define GPU_CAM_API_VERSION ((GPU_CAM_API_VERSION_MAJOR << 16) | GPU_CAM_API_VERSION_MINOR)
 
 long gpu_cam_api_version(void);
@@ -71,6 +74,12 @@ long gpu_cam_api_version(void);
  * names both versions. Needs no device. A binding calls it once, when it
  * loads. */
 long gpu_cam_check_core(void);
+
+/* Give back what the core holds on the device: the pipeline of
+ * gpu_cam_read_rgb(). Call it before the runtime's core shuts the device
+ * down. The next read that needs the pipeline makes it again. The cameras
+ * stay as they are. */
+void gpu_cam_shutdown(void);
 
 /* ---- The system ---- */
 
@@ -150,9 +159,9 @@ gpu_camera *gpu_cam_open_file(const char *path, int64_t width, int64_t height, i
 
 /* 0 when the camera is open, else -1 with GPU_CORE_CAMERA: "the camera is
  * closed", or "the camera was used after it was released" for a handle that
- * the stress switch kept (gpu_cam_release()). The check that
- * gpu_cam_read_gray() and gpu_cam_rewind() make first, for a binding that
- * checks something of its own before it calls either. */
+ * the stress switch kept (gpu_cam_release()). The check that the reads and
+ * gpu_cam_rewind() make first, for a binding that checks something of its own
+ * before it calls one of them. */
 long gpu_cam_check_open(const gpu_camera *cam);
 
 /* The next frame's luma, in a new uint8 buffer of [height, width]. Starts
@@ -171,8 +180,22 @@ long gpu_cam_check_open(const gpu_camera *cam);
  * frame returned. */
 gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam);
 
+/* The next frame's colors, in a new uint8 buffer of [height, width, 3]: the
+ * red, green and blue of each pixel, by BT.601 in full range (the formula is
+ * in README.md, "Color", and in shader/yuyv_to_rgb.comp). Everything else is
+ * as in gpu_cam_read_gray(): which frame it is, its timestamp, the end of a
+ * file, and what a failure leaves behind. Each call of either function takes
+ * a frame of its own: one of each gives two different frames, not two forms
+ * of one.
+ *
+ * The GPU does the conversion, and this function does not wait for it. The
+ * dispatch is recorded in the runtime's batch, labelled "yuyv_to_rgb", and
+ * runs when a result is needed (gpu_core_dispatch()). The frame itself has
+ * been copied when this returns: a device has its buffer back. */
+gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam);
+
 /* 1 when the camera is an open file whose frames have all been read, so
- * that gpu_cam_read_gray() returns NULL without a failure; else 0. */
+ * that a read returns NULL without a failure; else 0. */
 long gpu_cam_at_end(const gpu_camera *cam);
 
 /* Read the file from its first frame again. 0, or -1 with GPU_CORE_CAMERA
@@ -197,8 +220,8 @@ enum gpu_cam_time_source {
 
 long gpu_cam_timestamp_source(const gpu_camera *cam);
 
-/* When the frame that gpu_cam_read_gray() last returned was captured: seconds
- * on CLOCK_MONOTONIC for a device, start + n / fps for a recording. NaN while
+/* When the last frame returned, by either read, was captured: seconds on
+ * CLOCK_MONOTONIC for a device, start + n / fps for a recording. NaN while
  * the source is GPU_CAM_TIME_NONE. */
 double gpu_cam_timestamp(const gpu_camera *cam);
 
@@ -218,9 +241,9 @@ long gpu_cam_closed(const gpu_camera *cam);
  * GPU_CORE_MEMORY_GC_STRESS, in a started core), the handle is closed and
  * kept instead, marked as released, as the runtime keeps the buffers it
  * frees: a binding that uses it after this gets "the camera was used after
- * it was released" from gpu_cam_check_open() and gpu_cam_read_gray(), never
- * memory that was freed, and a second release of it is ignored. What is kept
- * is freed by the first release after gpu_core_shutdown(). */
+ * it was released" from gpu_cam_check_open() and from the reads, never memory
+ * that was freed, and a second release of it is ignored. What is kept is
+ * freed by the first release after gpu_core_shutdown(). */
 void gpu_cam_release(gpu_camera *cam);
 
 #ifdef __cplusplus

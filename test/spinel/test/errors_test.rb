@@ -146,9 +146,11 @@ write_file(shrinks, two_frames)
 cam = GPU::Camera.open_file(shrinks, 8, 4, fps: 10)
 write_file(shrinks, "")
 raises { cam.read_gray }
+raises { cam.read_rgb }
 check { puts(cam.timestamp.inspect) }
 write_file(shrinks, yuyv_frame(8, 4, 0)[0, 10])
 raises { cam.read_gray }
+raises { cam.read_rgb }
 puts "it grows again: frame 0 was not used up"
 write_file(shrinks, two_frames)
 check { puts(cam.read_gray.to_a[0].inspect) }
@@ -156,10 +158,12 @@ check { puts((cam.timestamp * 1000).round.inspect) }
 check { puts(cam.read_gray.to_a[0].inspect) }
 check { puts((cam.timestamp * 1000).round.inspect) }
 check { puts(cam.read_gray.inspect) }
+check { puts(cam.read_rgb.inspect) }
 
 puts "== a closed camera"
 cam.close
 raises { cam.read_gray }
+raises { cam.read_rgb }
 raises { cam.rewind }
 check { puts(cam.close.inspect) }
 check { puts([cam.closed?, cam.width, cam.height].inspect) }
@@ -168,6 +172,7 @@ puts "== objects without a camera"
 cam = GPU::Camera.open_file(path, 8, 4)
 raises { cam.dup.width }
 raises { cam.dup.read_gray }
+raises { cam.dup.read_rgb }
 raises { cam.clone.close }
 raises { cam.clone.closed? }
 raises { GPU::Camera.allocate.timestamp }

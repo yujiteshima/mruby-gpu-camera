@@ -67,6 +67,8 @@ static struct {
   int      eintr_polls;       /* this many poll calls are interrupted */
   int64_t  ioctl_limit;       /* after this many calls every ioctl fails, so that a loop
                                * without end fails a test and does not hang it */
+  /* the picture */
+  int      chroma;            /* the chroma says which pixel and frame it is of, and is not 0x80 */
   /* state */
   int      nbuf;
   int      state[SIM_MAX_BUFFERS];
@@ -82,8 +84,13 @@ static struct {
 } S;
 
 /* Read by the simulated build of the core (src/core/gpu_camera_core.c, which
- * src/camera.c takes in then): the next copy into a buffer raises. */
+ * src/camera.c takes in then): the next copy into a buffer raises, the next
+ * conversion to RGB raises, and a row of that conversion's dispatch has at
+ * most this many workgroups (0: as many as the device allows), so that a
+ * small frame takes the path of one that is too large for one row. */
 int sim_fail_next_copy;
+int sim_fail_next_dispatch;
+int sim_max_groups;
 
 static void sim_reset(void) {
   for (int i = 0; i < SIM_MAX_BUFFERS; i++) free(S.mem[i]);
@@ -95,18 +102,24 @@ static void sim_reset(void) {
   S.active = -1; S.last_good_done = -1;
   S.now_us = SIM_UPTIME_US;
   sim_fail_next_copy = 0;
+  sim_fail_next_dispatch = 0;
+  sim_max_groups = 0;
 }
 
 static int64_t frame_start(int64_t k) { return S.t0_us + k * S.period_us; }
 
 /* Frame k: the luma of pixel (x, y) is k + 3y + 5x, the chroma is 0x80, and
- * the padding of a row is 0xEE. So pixel (0, 0) says which frame it is. */
+ * the padding of a row is 0xEE. So pixel (0, 0) says which frame it is. With
+ * `chroma` set, the pair of pixels at 2i has U = 7k + 11y + 13i and
+ * V = 200 - 3k - 5y - 9i, so the colors say it too. */
 static void fill(int b, int64_t k) {
   for (uint32_t y = 0; y < S.height; y++) {
     uint8_t *row = S.mem[b] + (size_t)y * S.stride;
     for (uint32_t x = 0; x < S.width; x++) {
-      row[2 * x]     = (uint8_t)(k + y * 3 + x * 5);
-      row[2 * x + 1] = 0x80;
+      row[2 * x] = (uint8_t)(k + y * 3 + x * 5);
+      if (!S.chroma)       row[2 * x + 1] = 0x80;
+      else if (x % 2 == 0) row[2 * x + 1] = (uint8_t)(7 * k + 11 * y + 13 * (x / 2));
+      else                 row[2 * x + 1] = (uint8_t)(200 - 3 * k - 5 * y - 9 * (x / 2));
     }
     for (uint32_t p = 2 * S.width; p < S.stride; p++) row[p] = 0xEE;
   }
@@ -326,7 +339,10 @@ static mrb_value t_sim_set(mrb_state *mrb, mrb_value self) {
   else if (!strcmp(name, "qbuf_fail_next"))    S.qbuf_fail_next = (int)v;
   else if (!strcmp(name, "eintr_polls"))       S.eintr_polls = (int)v;
   else if (!strcmp(name, "ioctl_limit"))       { S.ioctl_limit = v; S.ioctl_calls = 0; }
+  else if (!strcmp(name, "chroma"))            S.chroma = (int)v;
   else if (!strcmp(name, "fail_copy"))         sim_fail_next_copy = (int)v;
+  else if (!strcmp(name, "fail_dispatch"))     sim_fail_next_dispatch = (int)v;
+  else if (!strcmp(name, "max_groups"))        sim_max_groups = (int)v;
   else mrb_raisef(mrb, E_ARGUMENT_ERROR, "sim_set: unknown setting %s", name);
   return mrb_nil_value();
 }

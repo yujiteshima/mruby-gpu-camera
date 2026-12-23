@@ -2,7 +2,9 @@
  *
  * A frame arrives as YUYV, from the driver's mmap buffer or from a file. Its
  * luma is written straight into the mapped memory of a new buffer of the
- * runtime's core (yuyv_luma.h); nothing else holds the frame on the way.
+ * runtime's core (yuyv_luma.h); nothing else holds the frame on the way. For
+ * its colors, its rows are written into such a buffer as they are, and a
+ * dispatch in the runtime's batch makes RGB of them (yuyv_rgb.h).
  *
  * test/capi builds this file a second time, into src/camera.c built with
  * CAMERA_V4L2_SIMULATED, so that GPUCameraTest::SimCamera runs this code over
@@ -28,6 +30,7 @@
 #include "frame_time.h"
 #include "v4l2_capture.h"
 #include "yuyv_luma.h"
+#include "yuyv_rgb.h"
 
 /* Devices can be opened on Linux, and over the simulated driver of
  * test/capi on every system. */
@@ -36,9 +39,13 @@
 #endif
 
 #ifdef CAMERA_V4L2_SIMULATED
-/* Set by test/camera_test.rb (test/capi/src/sim_driver.c) to make the next
- * mapping of a frame's buffer fail. */
+/* Set by test/camera_test.rb (test/capi/src/sim_driver.c): to make the next
+ * mapping of a frame's buffer fail, to make the next conversion to RGB fail,
+ * and to have at most this many workgroups in a row of that dispatch (0: as
+ * many as the device allows). */
 extern int sim_fail_next_copy;
+extern int sim_fail_next_dispatch;
+extern int sim_max_groups;
 #endif
 
 typedef enum camera_kind {
@@ -84,6 +91,10 @@ long gpu_cam_check_core(void) {
     GPU_CORE_API_VERSION_MAJOR, GPU_CORE_API_VERSION_MINOR, major, minor,
     runtime_is_older ? "Update mruby-gpu-runtime."
                      : "Update mruby-gpu-camera, or build with an older mruby-gpu-runtime.");
+}
+
+void gpu_cam_shutdown(void) {
+  camera_rgb_release();
 }
 
 long gpu_cam_has_v4l2(void) {
@@ -296,8 +307,9 @@ long gpu_cam_at_end(const gpu_camera *cam) {
 
 /* Read frame `next` of a file into the scratch frame. It is read at its own
  * offset, and `next` moves only when the frame is returned, so a failure
- * after this does not use the frame up. 0 or -1. */
-static long read_file_frame(gpu_camera *cam) {
+ * after this does not use the frame up. `fn` is the Ruby method, for the
+ * messages. 0 or -1. */
+static long read_file_frame(gpu_camera *cam, const char *fn) {
   size_t frame = cam->stride * cam->height;
   errno = 0;
   size_t n = 0;
@@ -308,18 +320,32 @@ static long read_file_frame(gpu_camera *cam) {
   int err = errno;
   if (ferror(cam->fp) || err != 0) {
     clearerr(cam->fp);
-    return gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#read_gray: reading frame %lld: %s",
-                         (long long)cam->next, strerror(err ? err : EIO));
+    return gpu_core_fail(GPU_CORE_CAMERA, "%s: reading frame %lld: %s",
+                         fn, (long long)cam->next, strerror(err ? err : EIO));
   }
   return gpu_core_fail(GPU_CORE_CAMERA,
-                       "GPU::Camera#read_gray: the file ended after %lld of the %lld bytes of frame %lld; "
+                       "%s: the file ended after %lld of the %lld bytes of frame %lld; "
                        "it was %lld frames long when it was opened",
-                       (long long)n, (long long)frame, (long long)cam->next, (long long)cam->frames);
+                       fn, (long long)n, (long long)frame, (long long)cam->next, (long long)cam->frames);
 }
 
-/* Map the buffer, write the luma of a YUYV frame into it, unmap. 0, or -1
- * when the mapping fails. */
-static long luma_into(gpu_core_buffer *buf, const uint8_t *yuyv, size_t stride,
+/* What every read does first. 0 when there is a frame to return: the camera
+ * is open, the runtime's core has started, and the frame of a file is in the
+ * scratch frame. -1 otherwise, without a failure at the end of a file. */
+static long read_begin(gpu_camera *cam, const char *fn) {
+  if (gpu_cam_check_open(cam) != 0) return -1;
+  if (gpu_cam_at_end(cam)) return -1;   /* the end of the file, which is no failure */
+  if (gpu_core_start() != 0) return -1;
+  return cam->kind == CAMERA_FILE ? read_file_frame(cam, fn) : 0;
+}
+
+/* How a YUYV frame goes into the mapped memory of a buffer:
+ * camera_yuyv_luma() or camera_yuyv_rows(). */
+typedef void (*frame_copy)(const uint8_t *src, size_t stride, uint8_t *dst, size_t width, size_t height);
+
+/* Map the buffer, write a YUYV frame into it, unmap. 0, or -1 when the
+ * mapping fails. */
+static long copy_into(gpu_core_buffer *buf, frame_copy copy, const uint8_t *yuyv, size_t stride,
                       uint32_t width, uint32_t height) {
 #ifdef CAMERA_V4L2_SIMULATED
   if (sim_fail_next_copy) {
@@ -327,54 +353,32 @@ static long luma_into(gpu_core_buffer *buf, const uint8_t *yuyv, size_t stride,
     return gpu_core_fail(GPU_CORE_OUT_OF_MEMORY, "simulated: the buffer could not be mapped");
   }
 #endif
-  uint8_t *luma = (uint8_t *)gpu_core_buffer_map(buf);
-  if (!luma) return -1;
-  camera_yuyv_luma(yuyv, stride, luma, width, height);
+  uint8_t *dst = (uint8_t *)gpu_core_buffer_map(buf);
+  if (!dst) return -1;
+  copy(yuyv, stride, dst, width, height);
   gpu_core_buffer_unmap(buf);
   return 0;
 }
 
-gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
-  if (gpu_cam_check_open(cam) != 0) return NULL;
-  if (gpu_cam_at_end(cam)) return NULL;   /* the end of the file, which is no failure */
-  if (gpu_core_start() != 0) return NULL;
-
-  if (cam->kind == CAMERA_FILE && read_file_frame(cam) != 0) return NULL;
-
-  /* The buffer is made before a device's frame is taken, so that a failure
-   * to make it holds no frame. */
-  gpu_core_buffer *buf = gpu_core_buffer_create(0, GPU_CORE_BUFFER_STORAGE, GPU_CORE_DTYPE_UINT8, 2,
-                                                cam->height, cam->width, 0, 0);
-  if (!buf) return NULL;
-
+/* Write the frame that read_begin() found into `buf`: a file's from the
+ * scratch frame, a device's from the driver. The buffers are made before
+ * this, so that a failure to make one holds no frame of a device. 0, or -1
+ * with every buffer of a device back in the driver. */
+static long frame_into(gpu_camera *cam, const char *fn, gpu_core_buffer *buf, frame_copy copy) {
   if (cam->kind == CAMERA_FILE) {
-    if (luma_into(buf, cam->scratch, cam->stride, cam->width, cam->height) != 0) {
-      gpu_core_buffer_release(buf);
-      return NULL;
-    }
-    if (cam->timeline.timed) {
-      cam->timestamp   = camera_timeline_at(&cam->timeline, (uint64_t)cam->next);
-      cam->time_source = GPU_CAM_TIME_FPS;
-    }
-    cam->next++;
-    return buf;
+    return copy_into(buf, copy, cam->scratch, cam->stride, cam->width, cam->height);
   }
 
   /* Neither a file nor a device: a camera that the collection inside
    * gpu_core_buffer_create() released, because its binding did not hold it
-   * (see "The cameras that the stress switch keeps"). */
-  if (cam->kind != CAMERA_DEVICE) {
-    gpu_core_buffer_release(buf);
-    gpu_cam_check_open(cam);   /* records why: closed, or released */
-    return NULL;
-  }
+   * (see "The cameras that the stress switch keeps"). This records why:
+   * closed, or released. */
+  if (cam->kind != CAMERA_DEVICE) return gpu_cam_check_open(cam);
 
 #ifdef CAMERA_HAS_V4L2
   const uint8_t *yuyv;
   if (camera_v4l2_capture(&cam->v4l2, &yuyv) < 0) {
-    gpu_core_buffer_release(buf);
-    gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#read_gray: %s", cam->v4l2.error);
-    return NULL;
+    return gpu_core_fail(GPU_CORE_CAMERA, "%s: %s", fn, cam->v4l2.error);
   }
 
   /* The driver's frame is held from here, and goes back whether the copy
@@ -383,26 +387,86 @@ gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
    * buffer is not mapped while waiting for the frame, because GPU.profile
    * times a mapping as a host transfer. A failed copy has recorded its
    * failure, which the release does not touch. */
-  const long copied   = luma_into(buf, yuyv, cam->v4l2.stride, cam->width, cam->height);
+  const long copied   = copy_into(buf, copy, yuyv, cam->v4l2.stride, cam->width, cam->height);
   const int  released = camera_v4l2_release(&cam->v4l2);
-  if (copied != 0) {
-    gpu_core_buffer_release(buf);
-    return NULL;
-  }
-  if (released < 0) {
-    gpu_core_buffer_release(buf);
-    gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#read_gray: %s", cam->v4l2.error);
-    return NULL;
-  }
-  cam->timestamp   = camera_time_from_us(cam->v4l2.frame_ts_us);
-  cam->time_source = cam->v4l2.frame_ts_driver ? GPU_CAM_TIME_DRIVER : GPU_CAM_TIME_HOST;
-  return buf;
+  if (copied != 0) return -1;
+  if (released < 0) return gpu_core_fail(GPU_CORE_CAMERA, "%s: %s", fn, cam->v4l2.error);
+  return 0;
 #else
   /* Not reached: without V4L2 no camera is a device. */
-  gpu_core_buffer_release(buf);
-  gpu_core_fail(GPU_CORE_CAMERA, "GPU::Camera#read_gray: not a file");
-  return NULL;
+  return gpu_core_fail(GPU_CORE_CAMERA, "%s: not a file", fn);
 #endif
+}
+
+/* The frame of frame_into() is returned, and nothing can fail any more: its
+ * time becomes the camera's, and a file goes on to its next frame. */
+static void read_end(gpu_camera *cam) {
+  if (cam->kind == CAMERA_FILE) {
+    if (cam->timeline.timed) {
+      cam->timestamp   = camera_timeline_at(&cam->timeline, (uint64_t)cam->next);
+      cam->time_source = GPU_CAM_TIME_FPS;
+    }
+    cam->next++;
+    return;
+  }
+#ifdef CAMERA_HAS_V4L2
+  cam->timestamp   = camera_time_from_us(cam->v4l2.frame_ts_us);
+  cam->time_source = cam->v4l2.frame_ts_driver ? GPU_CAM_TIME_DRIVER : GPU_CAM_TIME_HOST;
+#endif
+}
+
+gpu_core_buffer *gpu_cam_read_gray(gpu_camera *cam) {
+  static const char fn[] = "GPU::Camera#read_gray";
+  if (read_begin(cam, fn) != 0) return NULL;
+
+  gpu_core_buffer *luma = gpu_core_buffer_create(0, GPU_CORE_BUFFER_STORAGE, GPU_CORE_DTYPE_UINT8, 2,
+                                                 cam->height, cam->width, 0, 0);
+  if (!luma) return NULL;
+  if (frame_into(cam, fn, luma, camera_yuyv_luma) != 0) {
+    gpu_core_buffer_release(luma);
+    return NULL;
+  }
+  read_end(cam);
+  return luma;
+}
+
+/* Record the conversion of the frame's rows to RGB. 0 or -1. */
+static long convert_to_rgb(const gpu_camera *cam, gpu_core_buffer *yuyv, gpu_core_buffer *rgb) {
+  int64_t max_groups = gpu_core_max_workgroups();
+#ifdef CAMERA_V4L2_SIMULATED
+  if (sim_fail_next_dispatch) {
+    sim_fail_next_dispatch = 0;
+    return gpu_core_fail(GPU_CORE_ERROR, "simulated: the dispatch could not be recorded");
+  }
+  if (sim_max_groups > 0) max_groups = sim_max_groups;
+#endif
+  return camera_rgb_dispatch(yuyv, rgb, cam->width, cam->height, max_groups);
+}
+
+gpu_core_buffer *gpu_cam_read_rgb(gpu_camera *cam) {
+  static const char fn[] = "GPU::Camera#read_rgb";
+  if (read_begin(cam, fn) != 0) return NULL;
+  if (camera_rgb_prepare() != 0) return NULL;
+
+  /* The rows go into a new buffer for every frame, and not into one that is
+   * kept: an earlier frame may still wait in the batch, and writing over its
+   * rows would have to run the batch first. The runtime's pool makes a new
+   * buffer cheap. */
+  gpu_core_buffer *yuyv = gpu_core_buffer_create(0, GPU_CORE_BUFFER_STORAGE, GPU_CORE_DTYPE_UINT8, 2,
+                                                 cam->height, cam->width * 2, 0, 0);
+  if (!yuyv) return NULL;
+  gpu_core_buffer *rgb = gpu_core_buffer_create(0, GPU_CORE_BUFFER_STORAGE, GPU_CORE_DTYPE_UINT8, 3,
+                                                cam->height, cam->width, 3, 0);
+  if (rgb) {
+    if (frame_into(cam, fn, yuyv, camera_yuyv_rows) == 0 && convert_to_rgb(cam, yuyv, rgb) == 0) {
+      read_end(cam);
+    } else {
+      gpu_core_buffer_release(rgb);
+      rgb = NULL;
+    }
+  }
+  gpu_core_buffer_release(yuyv);   /* the batch keeps it until the dispatch has run */
+  return rgb;
 }
 
 long gpu_cam_rewind(gpu_camera *cam) {
@@ -447,17 +511,16 @@ long gpu_cam_closed(const gpu_camera *cam) {
  *
  * A binding holds the object of a camera while the core uses its handle
  * (gpu_camera_core.h): the collection that gpu_core_buffer_create() may run
- * inside gpu_cam_read_gray() must not release that camera. The runtime's
- * stress switch (GPU_CORE_GC_STRESS, gpu_core.h) runs that collection before
- * every buffer, so a binding that breaks the rule has its camera released
- * there every time. While the switch is on, gpu_cam_release() closes the
- * camera, marks it CAMERA_RELEASED and keeps it, as the runtime keeps the
- * structs of the buffers it frees: a handle used after its release is then
- * refused by gpu_cam_check_open() and by gpu_cam_read_gray(), instead of
- * reading memory that malloc may have given to something else. The cost is
- * the struct of every camera released while the switch is on. They are
- * freed by the first release after the runtime has shut down; those still
- * kept at exit are held here. */
+ * inside a read must not release that camera. The runtime's stress switch
+ * (GPU_CORE_GC_STRESS, gpu_core.h) runs that collection before every buffer,
+ * so a binding that breaks the rule has its camera released there every time.
+ * While the switch is on, gpu_cam_release() closes the camera, marks it
+ * CAMERA_RELEASED and keeps it, as the runtime keeps the structs of the
+ * buffers it frees: a handle used after its release is then refused by
+ * gpu_cam_check_open() and by the reads, instead of reading memory that
+ * malloc may have given to something else. The cost is the struct of every
+ * camera released while the switch is on. They are freed by the first release
+ * after the runtime has shut down; those still kept at exit are held here. */
 static gpu_camera **kept_cameras;
 static size_t kept_len, kept_cap;
 

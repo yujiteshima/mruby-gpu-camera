@@ -1,13 +1,14 @@
 # What the stress switch shows of a binding that breaks the ownership rule:
 # a camera whose object nothing holds while the core reads from its handle
 # (gpu_camera_core.h; mruby-gpu-runtime's docs/spinel.md, section 5). With
-# GPU_CORE_GC_STRESS=1 the collection inside gpu_cam_read_gray() releases that
-# camera every time, and the core keeps it, marked as released, so the read is
-# refused with "the camera was used after it was released" instead of reading
-# memory that was freed. Without the switch nothing would collect there, and
-# the handle would be freed for good when it is collected, so this program
-# turns the switch on for itself before the core starts, and prints the same
-# with GPU_CORE_GC_STRESS=1 and without it. Spinel only: mruby has no handles.
+# GPU_CORE_GC_STRESS=1 the collection inside gpu_cam_read_gray() or
+# gpu_cam_read_rgb() releases that camera every time, and the core keeps it,
+# marked as released, so the read is refused with "the camera was used after
+# it was released" instead of reading memory that was freed. Without the
+# switch nothing would collect there, and the handle would be freed for good
+# when it is collected, so this program turns the switch on for itself before
+# the core starts, and prints the same with GPU_CORE_GC_STRESS=1 and without
+# it. Spinel only: mruby has no handles.
 require "gpu_camera"
 
 def yuyv_frame(width, height, t)
@@ -74,9 +75,21 @@ puts error_of { GPU.raise_last }
 GPU::CamNative.gpu_cam_release(handle)    # a second release, which is ignored
 puts "released twice: ignored"
 
+puts "== nor does read_rgb read from one: the first of its two buffers collects it"
+handle = unheld_camera(path)
+puts GPU::CamNative.gpu_cam_read_rgb(handle).nil?
+puts GPU::CamNative.gpu_cam_at_end(handle)
+puts error_of { GPU.raise_last }
+puts GPU::CamNative.gpu_cam_read_rgb(handle).nil?
+puts error_of { GPU.raise_last }
+
 puts "== the camera that is held reads on"
-puts cam.read_gray.to_a[0].inspect
+puts cam.read_rgb.to_a[0].inspect
 puts cam.read_gray.inspect
+puts cam.read_rgb.inspect
+cam.rewind
+puts cam.read_gray.to_a[1].inspect
+puts cam.read_rgb.to_a[1].inspect
 cam.close
 
 File.delete(path)

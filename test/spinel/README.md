@@ -7,15 +7,16 @@ Its output must equal its `test/*.rb.expected`, byte for byte.
 | Program | What it runs | mruby too |
 |---|---|---|
 | `frames_test.rb` | What Example 1 does with a camera: a file of recorded frames opened, read to the end, rewound and read again, as Example 1 reads it in a loop; frames of 640x480, cast to `GPU::SFloat` and cropped as Example 1 crops them, with a checksum of their pixels; the times of `fps:` and `start:`; padded rows; `close`; and a subclass, whose own `initialize` does not run | Yes |
-| `errors_test.rb` | Every error that the bindings raise, and those of the core that they pass on: class and message, in the order the checks come. Arguments read as mruby reads a String, an Integer and a Float; sizes, strides and times out of range; files that are missing, of the wrong length, or that shrink while open; closed cameras; objects without a camera (`dup`, `clone`, `allocate`) | Yes |
-| `memory_test.rb` | A camera's file, closed by `close` and by the finalizer of a camera that nothing holds; 600 cameras that nothing holds, and 3000 opens that fail, with every file closed after them; 2000 frames from one camera with a collection every 64 frames, each frame checked; a frame that outlives its camera | Yes |
-| `binding_test.rb` | What only the binding for Spinel has: `GPU::CamNative`, `GPU::Camera.wrap`, the finalizer that `#adopt` sets, and `#adopt` refusing an object that has a camera; the checks that the core's open functions make first, called alone | No |
-| `stress_test.rb` | A binding that breaks the rule of the core: a camera whose object nothing holds while the core reads from its handle. Under the stress switch the core keeps a camera it released, and refuses that handle ("the camera was used after it was released") instead of reading freed memory. The program turns the switch on for itself before the core starts, so it prints the same with `GPU_CORE_GC_STRESS=1` and without | No |
+| `errors_test.rb` | Every error that the bindings raise, and those of the core that they pass on: class and message, in the order the checks come. Arguments read as mruby reads a String, an Integer and a Float; sizes, strides and times out of range; files that are missing, of the wrong length, or that shrink while open; closed cameras; objects without a camera (`dup`, `clone`, `allocate`); the same from `read_rgb` | Yes |
+| `memory_test.rb` | A camera's file, closed by `close` and by the finalizer of a camera that nothing holds; 600 cameras that nothing holds, and 3000 opens that fail, with every file closed after them; 2000 frames from one camera with a collection every 64 frames, each frame checked; 500 color frames, which take a second buffer each; a frame that outlives its camera | Yes |
+| `rgb_test.rb` | `read_rgb`: colors with known Y, U and V, and every frame compared with the formula of README.md ("Color"), worked out in the program; sizes whose rows end inside a 32-bit word, padded rows, and 640x480; `read_gray` and `read_rgb` in turn, with the times and the end of the file; the conversion waiting in the batch, and what `GPU.profile` shows of it | Yes |
+| `binding_test.rb` | What only the binding for Spinel has: `GPU::CamNative`, `GPU::Camera.wrap`, the finalizer that `#adopt` sets, and `#adopt` refusing an object that has a camera; `gpu_cam_shutdown`, and `read_rgb` after it and after a shutdown of the runtime's core; the checks that the core's open functions make first, called alone | No |
+| `stress_test.rb` | A binding that breaks the rule of the core: a camera whose object nothing holds while the core reads from its handle, a frame's luma or its colors. Under the stress switch the core keeps a camera it released, and refuses that handle ("the camera was used after it was released") instead of reading freed memory. The program turns the switch on for itself before the core starts, so it prints the same with `GPU_CORE_GC_STRESS=1` and without | No |
 
-The programs need no camera. Each writes the recordings it reads, frames of
-8x4 and two of 640x480, into the directory it runs in, under a name that
-starts with `tmp_spinel_`, and deletes them before it ends. Git ignores such
-files.
+The programs need no camera. Each writes the recordings it reads, most of
+them frames of 8x4 and the largest two frames of 640x480, into the directory
+it runs in, under a name that starts with `tmp_spinel_`, and deletes them
+before it ends. Git ignores such files.
 
 This directory is a spin application, because `spin test` runs the programs
 in `test/` of the directory it runs in. Its `spin.toml` names the repository
@@ -41,7 +42,7 @@ Then, from this directory:
 ```sh
 export PATH=$HOME/spinel/bin:$PATH
 export XDG_CACHE_HOME=$PWD/.cache    # spin's caches, kept apart from other checkouts
-spin test                            # 5/5 passed
+spin test                            # 6/6 passed
 ```
 
 On macOS with Homebrew's Vulkan loader, add
@@ -65,12 +66,12 @@ spin test frames_test.rb; ./build/test/frames_test > test/frames_test.rb.expecte
 ## With the stress switch
 
 CI runs the programs once more with `GPU_CORE_GC_STRESS=1`. mruby-gpu-runtime's
-core then also collects before every creation of a buffer, which every
-`read_gray` makes. A binding that leaves a camera or a frame in use
+core then also collects before every creation of a buffer, and every read
+makes one, or two in color. A binding that leaves a camera or a frame in use
 unreachable fails at once:
 
 ```sh
-GPU_CORE_GC_STRESS=1 spin test    # 5/5 passed
+GPU_CORE_GC_STRESS=1 spin test    # 6/6 passed
 ```
 
 `spin test` builds nothing again here (it says "cached"), but it runs every
@@ -85,7 +86,7 @@ CI builds it, with the default gembox, and run the programs from the root of
 the repository:
 
 ```sh
-for t in frames_test errors_test memory_test; do
+for t in frames_test errors_test memory_test rgb_test; do
   <mruby build>/bin/mruby test/spinel/test/$t.rb | diff test/spinel/test/$t.rb.expected -
 done
 ```

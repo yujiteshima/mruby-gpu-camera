@@ -100,6 +100,41 @@ def luma_frame(width, height, f)
   frame
 end
 
+# ---- the reference for read_rgb ----
+# BT.601 in full range, as README.md ("Color") gives it, in exact integers:
+# every factor is a fraction, and a result is rounded to the nearest integer,
+# a half up, and clamped to 0..255. The shader computes with other numbers,
+# the factors times 2^22, so the two agree only where both are right.
+def clamp8(v)
+  v < 0 ? 0 : (v > 255 ? 255 : v)
+end
+
+def rgb_of(y, u, v)
+  u -= 128
+  v -= 128
+  [clamp8((2000 * y + 2804 * v + 1000).div(2000)),                             # Y + 1.402 V
+   clamp8((1174000 * y - 404016 * u - 838396 * v + 587000).div(1174000)),      # Y - (0.202008 U + 0.419198 V) / 0.587
+   clamp8((2000 * y + 3544 * u + 1000).div(2000))]                             # Y + 1.772 U
+end
+
+# What read_rgb must return for a frame of YUYV whose rows start every
+# `stride` bytes: the bytes R G B of each pixel, row after row.
+def rgb_frame(yuyv, width, height, stride = 2 * width)
+  frame = ""
+  height.times do |y|
+    row = []
+    (width / 2).times do |pair|
+      at = y * stride + pair * 4
+      u = yuyv.getbyte(at + 1)
+      v = yuyv.getbyte(at + 3)
+      row.concat(rgb_of(yuyv.getbyte(at), u, v))
+      row.concat(rgb_of(yuyv.getbyte(at + 2), u, v))
+    end
+    frame << row.pack("C*")
+  end
+  frame
+end
+
 DIR = File.dirname(__FILE__)
 FIXTURE = File.join(DIR, "fixtures", "frames_64x48.yuyv")
 $generated = []
@@ -385,6 +420,204 @@ assert_raise("a file that does not exist, with fps", GPU::Camera::Error, "No suc
   GPU::Camera.open_file(File.join(DIR, "no_such_file.yuyv"), 64, 48, fps: 30)
 end
 
+# ---- colors ----
+# read_rgb returns the same frames as read_gray, as R, G and B.
+color = GPU::Camera.open_file(FIXTURE, 64, 48)
+rgb0 = color.read_rgb
+rgb1 = color.read_rgb
+assert_equal("read_rgb returns a GPU::UInt8 of [height, width, 3]", [GPU::UInt8, [48, 64, 3], 3, 48 * 64 * 3],
+             [rgb0.class, rgb0.shape, rgb0.ndim, rgb0.size])
+assert_true("each color frame is a new array", !rgb0.equal?(rgb1))
+assert_true("read_rgb returns nil after the last frame", color.read_rgb.nil? && color.read_rgb.nil?)
+assert_true("and so does read_gray", color.read_gray.nil?)
+color.rewind
+rgb_again = color.read_rgb
+fixture = yuyv_frame(64, 48, 0)
+pixel = rgb_of(fixture.getbyte(5 * 128 + 14), fixture.getbyte(5 * 128 + 13), fixture.getbyte(5 * 128 + 15))
+assert_equal("rgb[y, x, true] is the red, green and blue of one pixel", pixel, rgb0[5, 7, true].to_a)
+assert_equal("after rewind it is frame 0 again", rgb0.to_a, rgb_again.to_a)
+color.close
+assert_raise("read_rgb on a closed camera raises", GPU::Camera::Error, "the camera is closed") { color.read_rgb }
+
+# Colors with their Y, U and V: the nearest that 8 bits hold, which is a step
+# off a pure color (red needs V = 255.5). Then Y, U and V that ask for less
+# than 0 and more than 255, and four whose exact B or G is a half: 28.5,
+# 231.5, 81.5 and 118.5.
+known = [
+  ["black",                 [0, 128, 128],   [0, 0, 0]],
+  ["white",                 [255, 128, 128], [255, 255, 255]],
+  ["neutral gray",          [128, 128, 128], [128, 128, 128]],
+  ["red",                   [76, 85, 255],   [254, 0, 0]],
+  ["green",                 [150, 44, 21],   [0, 255, 1]],
+  ["blue",                  [29, 255, 107],  [0, 0, 254]],
+  ["yellow",                [226, 1, 149],   [255, 255, 1]],
+  ["cyan",                  [179, 171, 1],   [1, 255, 255]],
+  ["magenta",               [105, 212, 235], [255, 0, 254]],
+  ["everything at 255",     [255, 255, 255], [255, 121, 255]],
+  ["everything at 0",       [0, 0, 0],       [0, 135, 0]],
+  ["a B of 28.5",           [250, 3, 128],   [250, 255, 29]],
+  ["a B of 231.5",          [10, 253, 128],  [10, 0, 232]],
+  ["a G of 81.5",           [100, 78, 178],  [170, 82, 11]],
+  ["a G of 118.5",          [100, 178, 78],  [30, 119, 189]],
+]
+# One row of them, two equal pixels each, and a second row the other way round.
+bytes = []
+known.each { |_, yuv, _| y, u, v = yuv; bytes << y << u << y << v }
+known.reverse.each { |_, yuv, _| y, u, v = yuv; bytes << y << u << y << v }
+swatches = GPU::Camera.open_file(write_file("tmp_colors.yuyv", bytes.pack("C*")), 2 * known.size, 2)
+rows = swatches.read_rgb.to_a
+swatches.close
+known.each_with_index do |(name, yuv, expected), i|
+  back = known.size - 1 - i
+  assert_equal("#{name}: Y, U and V of #{yuv.inspect} are the RGB #{expected.inspect}", [expected] * 5,
+               [rgb_of(*yuv), rows[0][2 * i], rows[0][2 * i + 1], rows[1][2 * back], rows[1][2 * back + 1]])
+end
+
+# The two pixels of a pair have their own Y and share U and V.
+pair_path = write_file("tmp_pair.yuyv", [40, 90, 200, 160].pack("C*"))
+assert_equal("the two pixels of a pair share U and V", [[rgb_of(40, 90, 160), rgb_of(200, 90, 160)]],
+             GPU::Camera.open_file(pair_path, 2, 1).read_rgb.to_a)
+
+if T
+  assert_equal("a color frame's dtype is uint8", "uint8", T.dtype(rgb0))
+  assert_equal("a color frame's shape is [height, width, 3]", [48, 64, 3], T.shape(rgb0))
+  assert_bytes("frame 0 in color", rgb_frame(yuyv_frame(64, 48, 0), 64, 48), T.bytes(rgb0))
+  assert_bytes("frame 1 in color", rgb_frame(yuyv_frame(64, 48, 1), 64, 48), T.bytes(rgb1))
+
+  # Every pair of U and V, each with a Y of 30 and one of 227. For every pair,
+  # one of the two keeps each of R, G and B inside 0..255, and Y is only added,
+  # so this frame shows any rounding that is off, whatever the Y.
+  chroma = ""
+  256.times do |u|
+    row = []
+    256.times { |v| row << 30 << u << 227 << v }
+    chroma << row.pack("C*")
+  end
+  all = GPU::Camera.open_file(write_file("tmp_chroma_512x256.yuyv", chroma), 512, 256)
+  assert_bytes("every U with every V, exactly", rgb_frame(chroma, 512, 256), T.bytes(all.read_rgb))
+  all.close
+
+  # A frame is written as 32-bit words, and three bytes a pixel do not fill
+  # them: the rows of a frame 2, 6, 18, 50 or 514 pixels wide end inside a
+  # word, so a word has bytes of two rows, and the last word of 2, 30, 90,
+  # 150 and 1542 pixels is half full. Each frame is read 20 times: two
+  # invocations that wrote to one word would not agree every time.
+  [[2, 1], [6, 5], [18, 5], [50, 3], [4, 3], [16, 40], [514, 3]].each do |width, height|
+    name = "#{width}x#{height}"
+    yuyv = yuyv_frame(width, height, 0)
+    small = GPU::Camera.open_file(write_file("tmp_#{name}_color.yuyv", yuyv), width, height)
+    expected = rgb_frame(yuyv, width, height)
+    frame = small.read_rgb
+    assert_equal("#{name} in color: shape", [height, width, 3], T.shape(frame))
+    assert_bytes("#{name} in color", expected, T.bytes(frame))
+    different = 0
+    20.times { small.rewind; different += 1 if T.bytes(small.read_rgb) != expected }
+    assert_equal("#{name} in color, read 20 times: always the same", 0, different)
+    small.close
+  end
+
+  vga = GPU::Camera.open_file(VGA, 640, 480)
+  vga.read_gray
+  frame = vga.read_rgb
+  assert_equal("640x480 in color: shape", [480, 640, 3], T.shape(frame))
+  assert_bytes("640x480 in color", rgb_frame(yuyv_frame(640, 480, 1), 640, 480), T.bytes(frame))
+  vga.close
+
+  # 4096x4098 pixels take 65568 workgroups, and lavapipe and V3D allow 65535
+  # in x. Of 17 different rows, so that a row in the wrong place shows.
+  rows = []
+  17.times do |y|
+    row = []
+    2048.times { |i| row << ((i * 3 + y * 40) & 255) << ((i + y * 9) & 255) << ((i * 5 + y) & 255) << ((200 - i * 3 - y * 7) & 255) }
+    rows << row.pack("C*")
+  end
+  huge = write_file("tmp_4096x4098.yuyv", "")
+  File.open(huge, "wb") { |file| 4098.times { |y| file.write(rows[y % 17]) } }
+  colors = rows.map { |row| rgb_frame(row, 4096, 1) }
+  expected = ""
+  4098.times { |y| expected << colors[y % 17] }
+  large = GPU::Camera.open_file(huge, 4096, 4098)
+  assert_bytes("4096x4098 in color, more workgroups than fit in one row of 65535", expected, T.bytes(large.read_rgb))
+  large.close
+  expected = nil
+end
+
+# Padded rows, and a stride that is not a whole number of words.
+[[18, 5, 48], [6, 5, 16], [6, 5, 13]].each do |width, height, stride|
+  yuyv = yuyv_frame(width, height, 0)
+  file = ""
+  height.times { |y| file << yuyv[y * width * 2, width * 2] << "\xEE" * (stride - width * 2) }
+  padded = GPU::Camera.open_file(write_file("tmp_padded_#{width}x#{height}_#{stride}.yuyv", file), width, height, stride)
+  assert_equal("#{width}x#{height} in color, a row every #{stride} bytes: without the padding",
+               rgb_frame(yuyv, width, height), padded.read_rgb.to_a.flatten.pack("C*"))
+  padded.close
+end
+
+# Each read takes the next frame, whichever of the two it is, with that
+# frame's time.
+four = write_frames("tmp_16x2_four.yuyv", 16, 2, 4)
+turns = GPU::Camera.open_file(four, 16, 2, fps: 30, start: 7.0)
+seen = []
+[:read_gray, :read_rgb, :read_rgb, :read_gray].each_with_index do |read, f|
+  frame = turns.send(read).to_a.flatten.pack("C*")
+  expected = read == :read_gray ? luma_frame(16, 2, f) : rgb_frame(yuyv_frame(16, 2, f), 16, 2)
+  seen << [frame == expected, turns.timestamp, turns.timestamp_source]
+end
+assert_equal("read_gray and read_rgb in turn: each returns the next frame, with its own time",
+             (0..3).map { |f| [true, 7.0 + f / 30.0, :fps] }, seen)
+assert_equal("the end of the file for both, and the time of the last frame stays", [nil, nil, 7.0 + 3 / 30.0],
+             [turns.read_rgb, turns.read_gray, turns.timestamp])
+turns.rewind
+assert_equal("after rewind read_rgb returns frame 0", [rgb_frame(yuyv_frame(16, 2, 0), 16, 2), 7.0],
+             [turns.read_rgb.to_a.flatten.pack("C*"), turns.timestamp])
+turns.close
+
+# The conversion is recorded and runs with the batch: read_rgb does not wait
+# for the GPU, and what the program does with the frame joins the same batch.
+GPU.sync
+lazy = GPU::Camera.open_file(FIXTURE, 64, 48)
+first = lazy.read_rgb
+assert_equal("read_rgb records the conversion and does not run it", 1, GPU.pending)
+second = lazy.read_rgb
+assert_equal("nor does the next read, which uploads another frame", 2, GPU.pending)
+lazy.rewind
+gray = lazy.read_gray
+assert_equal("nor does read_gray, which needs no dispatch", 2, GPU.pending)
+as_float = GPU::SFloat.cast(first)
+assert_true("an operation on the frame waits with it", GPU.pending > 2, GPU.pending.to_s)
+assert_equal("the first pixel, once a value is asked for", rgb_of(0, 200, 17).map { |v| v.to_f }, as_float[0, 0, true].to_a)
+assert_equal("then nothing waits any more", 0, GPU.pending)
+assert_equal("and the frames are right", [rgb0.to_a, rgb1.to_a, luma_rows(64, 48, 0)], [first.to_a, second.to_a, gray.to_a])
+
+prof = GPU.profile do
+  lazy.rewind
+  2.times { lazy.read_rgb }
+end
+assert_equal("GPU.profile shows each conversion as yuyv_to_rgb", ["yuyv_to_rgb"] * 2, prof.dispatches.map { |d| d[:label] })
+assert_equal("and no wait but the one that ends the block", [:profile], prof.waits.map { |w| w[:reason] })
+assert_equal("each read uploads the frame's YUYV, once", [64 * 48 * 2] * 2, prof.transfers.map { |t| t[:bytes] })
+
+# read_rgb makes two buffers. The one with the frame's YUYV is given back when
+# the conversion has run, and only the frame is left, for as long as the
+# program holds it.
+def buffers_in_use
+  GC.start
+  GPU.sync
+  GPU.memory[:buffers]
+end
+before = buffers_in_use
+20.times { lazy.rewind; lazy.read_rgb }
+left = buffers_in_use - before
+assert_true("20 color frames that nothing holds leave no buffers behind", left < 5, left.to_s)
+
+GPU.sync_mode = :eager
+lazy.rewind
+now = lazy.read_rgb
+assert_equal("with GPU.sync_mode = :eager the conversion runs at once", 0, GPU.pending)
+GPU.sync_mode = :deferred
+assert_equal("and gives the same", rgb0.to_a, now.to_a)
+lazy.close
+
 # ---- closing ----
 assert_true("close returns nil", cam.close.nil?)
 assert_true("a closed camera says so", cam.closed?)
@@ -461,13 +694,22 @@ keep.rewind
 real_uint8 = GPU::UInt8
 GPU.send(:remove_const, :UInt8)
 assert_raise("read_gray without GPU::UInt8", NameError, "GPU::UInt8") { keep.read_gray }
+assert_raise("read_rgb without GPU::UInt8", NameError, "GPU::UInt8") { keep.read_rgb }
 GPU.const_set(:UInt8, Class.new)
 assert_raise("read_gray with a GPU::UInt8 that is not an array class", TypeError, "GPU::UInt8") { keep.read_gray }
+assert_raise("read_rgb with a GPU::UInt8 that is not an array class", TypeError, "GPU::UInt8") { keep.read_rgb }
 GPU.send(:remove_const, :UInt8)
 GPU.const_set(:UInt8, real_uint8)
+GPU.pool_limit = 0      # no freed buffer to take again,
+GPU.memory_limit = 1    # and no new one can be made
+assert_raise("read_gray without device memory", GPU::OutOfMemoryError) { keep.read_gray }
+assert_raise("read_rgb without device memory", GPU::OutOfMemoryError) { keep.read_rgb }
+GPU.memory_limit = nil
+GPU.pool_limit = nil
 assert_equal("and the timestamp is still that of the last frame returned", 7.0 + 1 / 30.0, keep.timestamp)
 assert_equal("the next read still returns frame 0", luma_rows(64, 48, 0), keep.read_gray.to_a)
 assert_equal("with frame 0's timestamp", 7.0, keep.timestamp)
+assert_equal("and read_rgb frame 1, with its own", [rgb1.to_a, 7.0 + 1 / 30.0], [keep.read_rgb.to_a, keep.timestamp])
 keep.close
 
 # ---- sizes that cannot be YUYV ----
@@ -514,13 +756,15 @@ if T
   # Read a frame, and say which one it was and what the read cost:
   # [frame number, microseconds waited, the frame's age at return counted from
   # its start, the age of the newest complete good frame when the read began
-  # (nil if there was none)].
-  def sim_read(cam)
+  # (nil if there was none)]. `read` is read_gray or read_rgb: the simulated
+  # camera's chroma is 0x80, so every color is a gray, and R is Y.
+  def sim_read(cam, read = :read_gray)
     before = T.sim_state
-    frame = cam.read_gray
+    frame = cam.send(read)
     after = T.sim_state
+    corner = read == :read_rgb ? frame[0, 0, 0] : frame[0, 0]      # pixel (0, 0) is the frame number, mod 256
     started = (after[:now] - after[:t0]) / after[:period]          # the newest frame that has started
-    k = started - ((started - frame[0, 0]) & 255)                  # pixel (0, 0) is the frame number, mod 256
+    k = started - ((started - corner) & 255)
     newest = before[:last_good_done]
     newest_age = newest < 0 ? nil : before[:now] - (before[:t0] + newest * before[:period] + before[:transfer])
     [k, after[:now] - before[:now], after[:now] - (after[:t0] + k * after[:period]), newest_age]
@@ -924,6 +1168,122 @@ if T
     T.sim_pause(2 * PERIOD)
     _, _, age, = sim_read(cam)
     assert_true("sim: the reads after it go on with the buffers that are left", age < 3 * PERIOD, age.to_s)
+  end
+
+  # -- colors --
+  # read_rgb takes a frame from the driver as read_gray does, in the same code,
+  # so what is tested here is what it adds, and that nothing of the rest is
+  # lost: which frame it returns, the timestamp, and what a failure leaves.
+
+  # Frame k of the simulated driver, with the setting `chroma`: the YUYV that
+  # fill() in test/capi/src/sim_driver.c writes, without the padding.
+  def sim_yuyv(width, height, k)
+    frame = ""
+    height.times do |y|
+      row = []
+      (width / 2).times do |i|
+        row << ((k + y * 3 + 10 * i) & 255) << ((7 * k + 11 * y + 13 * i) & 255)
+        row << ((k + y * 3 + 10 * i + 5) & 255) << ((200 - 3 * k - 5 * y - 9 * i) & 255)
+      end
+      frame << row.pack("C*")
+    end
+    frame
+  end
+
+  with_sim({ chroma: 1 }) do |cam|
+    rgb = cam.read_rgb
+    assert_equal("sim: read_rgb returns a GPU::UInt8 of [height, width, 3]", [GPU::UInt8, [48, 64, 3]], [rgb.class, rgb.shape])
+    assert_equal("sim: the driver has its four buffers again before the conversion has run", [4, true],
+                 [T.sim_state[:in_driver], GPU.pending > 0])
+    assert_equal("sim: the timestamp is the driver's, of frame 0", [sim_frame_start(0), :driver], [cam.timestamp, cam.timestamp_source])
+    T.sim_pause(2000)
+    rgb1 = cam.read_rgb
+    assert_bytes("sim: frame 0 in color", rgb_frame(sim_yuyv(64, 48, 0), 64, 48), T.bytes(rgb))
+    assert_bytes("sim: frame 1 in color", rgb_frame(sim_yuyv(64, 48, 1), 64, 48), T.bytes(rgb1))
+  end
+  [[50, 5, 164], [6, 5, 16]].each do |width, height, stride|
+    with_sim({ chroma: 1, width: width, height: height, stride: stride }) do |cam|
+      assert_bytes("sim: #{width}x#{height} in color, rows padded by the driver to #{stride} bytes",
+                   rgb_frame(sim_yuyv(width, height, 0), width, height), T.bytes(cam.read_rgb))
+    end
+  end
+  with_sim do |cam|
+    reads = []
+    [:read_rgb, :read_gray, :read_rgb, :read_rgb, :read_gray].each do |read|
+      k, waited, = sim_read(cam, read)
+      reads << [k, waited < 10 * PERIOD, cam.timestamp == sim_frame_start(k)]
+      T.sim_pause(2000)
+    end
+    assert_equal("sim: read_rgb and read_gray in turn get every frame, in order, each with its own timestamp",
+                 (0..4).map { |k| [k, true, true] }, reads)
+    T.sim_pause(4 * PERIOD - 2000)
+    k, waited, age, newest_age = sim_read(cam, :read_rgb)
+    assert_true("sim: read_rgb returns a fresh frame at once", waited < 1000 && newest_age < PERIOD && age < 2 * PERIOD,
+                [k, waited, age, newest_age].inspect)
+    T.sim_pause(500_000)
+    k, waited, age, = sim_read(cam, :read_rgb)
+    assert_equal("sim: after a pause of 0.5 s it waits for a new one, 25 ms old, with that frame's timestamp",
+                 [true, true, sim_frame_start(k)], [waited > 20_000, age >= 25_000 && age < 26_000, cam.timestamp])
+  end
+
+  # A failure after the driver's frame was taken, in the copy or in the
+  # dispatch: the driver has every buffer again, and the next read goes on.
+  [["fail_copy", GPU::OutOfMemoryError], ["fail_dispatch", GPU::Error]].each do |setting, error|
+    with_sim do |cam|
+      k, = sim_read(cam, :read_rgb)
+      T.sim_pause(2 * PERIOD)
+      T.sim_set(setting, 1)
+      assert_raise("sim: #{setting}: read_rgb raises", error, "simulated") { cam.read_rgb }
+      assert_equal("sim: #{setting}: the driver has all four buffers again, and the timestamp stays",
+                   [4, sim_frame_start(k), :driver], [T.sim_state[:in_driver], cam.timestamp, cam.timestamp_source])
+      T.sim_pause(500_000)
+      k, _, age, = sim_read(cam, :read_rgb)
+      assert_equal("sim: #{setting}: the read after it returns a new frame", [true, sim_frame_start(k)], [age < 26_000, cam.timestamp])
+      before = buffers_in_use
+      failures = 0
+      10.times do
+        T.sim_pause(PERIOD)
+        T.sim_set(setting, 1)
+        begin
+          cam.read_rgb
+        rescue error
+          failures += 1
+        end
+      end
+      left = buffers_in_use - before
+      assert_true("sim: #{setting}: ten such failures leave no buffers behind", failures == 10 && left <= 0, [failures, left].inspect)
+    end
+  end
+  with_sim do |cam|
+    k, = sim_read(cam, :read_rgb)
+    T.sim_pause(2 * PERIOD)
+    T.sim_set("qbuf_fail_next", 1)
+    assert_raise("sim: a buffer the driver refuses: the message names read_rgb", GPU::Camera::Error,
+                 "GPU::Camera#read_rgb: VIDIOC_QBUF: #{T.sim_qbuf_error}") { cam.read_rgb }
+    assert_equal("sim: and the timestamp stays", sim_frame_start(k), cam.timestamp)
+  end
+  with_sim do |cam|
+    sim_read(cam, :read_rgb)
+    T.sim_pause(10_000)
+    T.sim_unplug
+    start = T.sim_state[:now]
+    assert_raise("sim: an unplugged camera: read_rgb gives up", GPU::Camera::Error, "GPU::Camera#read_rgb: ", "no frame within 5000 ms") { cam.read_rgb }
+    took = T.sim_state[:now] - start
+    assert_true("sim: after 5 seconds", took >= 5_000_000 && took < 5_100_000, took.to_s)
+    assert_equal("sim: and leaves the timestamp of frame 0", [sim_frame_start(0), :driver], [cam.timestamp, cam.timestamp_source])
+    cam.close
+    assert_raise("sim: read_rgb on a closed device", GPU::Camera::Error, "the camera is closed") { cam.read_rgb }
+  end
+
+  # A frame that needs more workgroups than fit in x is dispatched in rows of
+  # them. These 12 are split as they would be on a device that allows 5, or 1.
+  [[5, [4, 3, 1]], [1, [1, 12, 1]]].each do |most, groups|
+    with_sim({ chroma: 1, max_groups: most }) do |cam|
+      rgb = nil
+      prof = GPU.profile { rgb = cam.read_rgb }
+      assert_equal("sim: 64x48 with at most #{most} workgroups in x", [groups], prof.dispatches.map { |d| d[:groups] })
+      assert_bytes("sim: gives the same colors", rgb_frame(sim_yuyv(64, 48, 0), 64, 48), T.bytes(rgb))
+    end
   end
 
   # -- devices that cannot be used --

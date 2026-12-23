@@ -11,6 +11,9 @@ every file closed: true
 == 2000 frames from one camera, a collection every 64 frames
 wrong frames: 0
 most frames alive, beyond those before: under 100: true
+== 500 color frames from it, each made with a second buffer that is given back
+wrong frames: 0
+most buffers alive, beyond those before: under 100: true
 == a frame outlives its camera
 [42, 49, 56, 63, 70, 77, 84, 91]
 [[55, 62, 69, 76]]
