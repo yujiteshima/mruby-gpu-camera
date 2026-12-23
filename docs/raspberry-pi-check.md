@@ -20,7 +20,7 @@ Expect a format `'YUYV' (YUYV 4:2:2)` with the size `640x480` in its list. If `/
 sudo apt install -y build-essential bison ruby rake git libvulkan-dev mesa-vulkan-drivers
 W=~/camera-check && mkdir -p $W && cd $W
 git clone --depth 1 --branch 4.0.0 https://github.com/mruby/mruby.git
-git clone --branch yujiteshima/camera-capture-mrbgpu-56 https://github.com/yujiteshima/mruby-gpu-camera.git
+git clone https://github.com/yujiteshima/mruby-gpu-camera.git
 printf '%s\n' \
   "MRuby::Build.new do |conf|" \
   "  conf.toolchain :gcc" \
