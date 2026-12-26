@@ -197,7 +197,7 @@ The CI builds the core alone, with gcc and clang, `-Wall -Werror` and no mruby i
 
 ## Build
 
-Add the gem to your mruby build configuration. mruby fetches mruby-gpu-runtime and mruby-gpu-narray with it.
+Add the gem to your mruby build configuration. mruby resolves mruby-gpu-runtime and mruby-gpu-narray from mgem-list with it.
 
 ```ruby
 MRuby::Build.new do |conf|
@@ -291,7 +291,7 @@ Not yet verified with a real USB camera, on NVIDIA Jetson, or on GTX 1080 Ti.
 - Formats other than YUYV (MJPEG, NV12, H.264), and Raspberry Pi camera modules (`libcamera`)
 - In a build with `MRB_USE_FLOAT32`, `Float` timestamps lose sub-millisecond precision (see [Timestamps](#timestamps))
 
-Changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft `mruby/mgem-list` entry and release steps are in [docs/mgem-list.md](docs/mgem-list.md).
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the `mruby/mgem-list` entry and notes are in [docs/mgem-list.md](docs/mgem-list.md).
 
 ## License
 
