@@ -14,9 +14,9 @@ MRuby::Gem::Specification.new('mruby-gpu-camera-capi-test') do |spec|
   spec.summary = 'Test bindings for mruby-gpu-camera'
 
   spec.add_dependency 'mruby-gpu-camera'
-  # As in the camera gem's mrbgem.rake: from GitHub unless the build
-  # configuration lists it, and the branch must be named.
-  spec.add_dependency 'mruby-gpu-runtime', github: 'yujiteshima/mruby-gpu-runtime', branch: 'main'
+  # As in the camera gem's mrbgem.rake: resolved from mgem-list unless the
+  # build configuration lists it.
+  spec.add_dependency 'mruby-gpu-runtime'
 
   # The camera gem's src, for its camera.c, which this gem builds a second
   # time over a simulated driver and its clock (src/sim_camera.c), with the
